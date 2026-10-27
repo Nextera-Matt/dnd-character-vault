@@ -73,9 +73,6 @@ Themes: Ember Veil (default), Candlehall (light tavern), Seaglass, War Table. Th
 ## Deploying to your VPS
 
 ```bash
-# on your machine
-scp -P 2233 -r dnd-app rocky@137.74.118.118:/tmp/
-
 # on the server
 sudo mv /tmp/dnd-app /opt/dnd-app
 cd /opt/dnd-app
@@ -100,7 +97,7 @@ Match the `User=` line in `dnd-app.service` to whoever should own the process â€
 **Once DNS resolves:**
 
 ```bash
-sudo cp nginx-dnd.conf.example /etc/nginx/conf.d/dnd.matthodges.uk.conf
+sudo cp nginx-dnd.conf.example /etc/nginx/conf.d/yourdomain.conf
 # strip the "listen 443 ssl" + commented cert lines first, get the cert, THEN they get added back:
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d dnd.matthodges.uk
