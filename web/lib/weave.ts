@@ -38,33 +38,36 @@ export function moodForPath(pathname: string): { key: string; mood: WeaveMood } 
 /** Theme palettes: the same dice, inked like each theme's room. */
 export const WEAVE_PALETTES: Record<string, WeavePalette> = {
   "": {
-    die: "#c4964a",
-    dieHot: "#efe6d2",
-    ring: "#6a4a86",
-    presence: 0.58,
+    die: "#e2b15a",
+    dieHot: "#f4ead8",
+    ring: "#6b3a4a",
+    presence: 0.5,
   },
-  candlehall: {
-    die: "#7a4a28",
-    dieHot: "#5c3218",
-    ring: "#a07848",
-    presence: 0.24,
+  scriptorium: {
+    die: "#6e2418",
+    dieHot: "#8d2f2a",
+    ring: "#a68445",
+    presence: 0.22,
   },
-  seaglass: {
-    die: "#6eaea4",
-    dieHot: "#e0a34a",
-    ring: "#3d8f84",
-    presence: 0.46,
+  moonwell: {
+    die: "#b7cdd6",
+    dieHot: "#e4d2a8",
+    ring: "#24566a",
+    presence: 0.42,
   },
   wartable: {
-    die: "#8d9660",
-    dieHot: "#c7d36a",
-    ring: "#4a5238",
-    presence: 0.3,
+    die: "#c4a36a",
+    dieHot: "#f0e4d0",
+    ring: "#5c4030",
+    presence: 0.34,
   },
 };
 
 export function paletteForTheme(theme: ThemeId): WeavePalette {
-  return WEAVE_PALETTES[theme] ?? WEAVE_PALETTES[""];
+  if (theme === "scriptorium") return WEAVE_PALETTES.scriptorium;
+  if (theme === "moonwell") return WEAVE_PALETTES.moonwell;
+  if (theme === "wartable") return WEAVE_PALETTES.wartable;
+  return WEAVE_PALETTES[""];
 }
 
 export const ROLL_IMPULSE_EVENT = "vault:roll-impulse";
