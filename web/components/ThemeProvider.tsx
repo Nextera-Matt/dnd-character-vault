@@ -52,7 +52,7 @@ export function ThemeSwitcher() {
   const { theme, setTheme } = useTheme();
   return (
     <select
-      className="bg-[var(--bg-raised)] text-[var(--ink)] border border-[var(--hairline)] text-xs px-2 py-1"
+      className="theme-switch"
       value={theme}
       onChange={(e) => setTheme(e.target.value as ThemeId)}
       aria-label="Theme"
