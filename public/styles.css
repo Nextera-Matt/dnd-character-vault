@@ -1,26 +1,26 @@
 :root{
-  --bg:#110e0c; --bg-raised:#1c1714; --parchment:#f4ead8; --parchment-dim:#b5a48e;
-  --amber:#e2b15a; --amber-dim:#8f6232; --violet:#6b3a4a; --violet-glow:#3a2420;
-  --oxide:#c45a48; --hairline:#3d322b; --ok:#7d9a68;
+  --bg:#120c0a; --bg-raised:#241610; --parchment:#f4ead8; --parchment-dim:#c4ad92;
+  --amber:#e4b15c; --amber-dim:#a06a30; --violet:#6e2c28; --violet-glow:#4a2018;
+  --oxide:#c4543c; --hairline:#5a3828; --ok:#8aaa62;
 }
 
 /* Same rooms as the Next.js themes. Older saved ids still match. */
 :root[data-theme="scriptorium"],
 :root[data-theme="candlehall"]{
-  --bg:#e6d3b0; --bg-raised:#f4e7cb; --parchment:#2c1d12; --parchment-dim:#6d5340;
-  --amber:#8d2f2a; --amber-dim:#6e2418; --violet:#a68445; --violet-glow:#e6d3b0;
-  --oxide:#8d2f2a; --hairline:#c9b48e; --ok:#3f6b3a;
+  --bg:#cbb892; --bg-raised:#f6edd6; --parchment:#24180f; --parchment-dim:#5e4634;
+  --amber:#9c2a24; --amber-dim:#6e1c18; --violet:#c6a15a; --violet-glow:#f6edd6;
+  --oxide:#9c2a24; --hairline:#8a6844; --ok:#2f5c2c;
 }
 :root[data-theme="moonwell"],
 :root[data-theme="seaglass"]{
-  --bg:#0c141c; --bg-raised:#14202b; --parchment:#e7f1f4; --parchment-dim:#93a8b3;
-  --amber:#e4d2a8; --amber-dim:#7f9eae; --violet:#24566a; --violet-glow:#16303c;
-  --oxide:#c86b62; --hairline:#243846; --ok:#7dbaa0;
+  --bg:#070b12; --bg-raised:#121820; --parchment:#e6eaf0; --parchment-dim:#9aa6b4;
+  --amber:#d7dee8; --amber-dim:#8e9bab; --violet:#2a3544; --violet-glow:#1a2433;
+  --oxide:#c47a78; --hairline:#3a4656; --ok:#9bb8a4;
 }
 :root[data-theme="wartable"]{
-  --bg:#16110d; --bg-raised:#221a14; --parchment:#f0e4d0; --parchment-dim:#b09b84;
-  --amber:#d2ae6a; --amber-dim:#8a6236; --violet:#6a3830; --violet-glow:#3a2820;
-  --oxide:#c25444; --hairline:#3e3228; --ok:#7f9658;
+  --bg:#1a120c; --bg-raised:#2c1e14; --parchment:#f3e6d2; --parchment-dim:#c2ad94;
+  --amber:#c9a36a; --amber-dim:#8d6840; --violet:#5c382c; --violet-glow:#3a2818;
+  --oxide:#b55240; --hairline:#6a4a32; --ok:#7d8a52;
 }
 
 /* Atmospheric drift — a slow, subtle shift in the ambient glow position.

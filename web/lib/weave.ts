@@ -38,28 +38,28 @@ export function moodForPath(pathname: string): { key: string; mood: WeaveMood } 
 /** Theme palettes: the same dice, inked like each theme's room. */
 export const WEAVE_PALETTES: Record<string, WeavePalette> = {
   "": {
-    die: "#e2b15a",
+    die: "#e4b15c",
     dieHot: "#f4ead8",
-    ring: "#6b3a4a",
-    presence: 0.5,
+    ring: "#6e2c28",
+    presence: 0.72,
   },
   scriptorium: {
-    die: "#6e2418",
-    dieHot: "#8d2f2a",
-    ring: "#a68445",
-    presence: 0.22,
+    die: "#24180f",
+    dieHot: "#9c2a24",
+    ring: "#8a6844",
+    presence: 0.55,
   },
   moonwell: {
-    die: "#b7cdd6",
-    dieHot: "#e4d2a8",
-    ring: "#24566a",
-    presence: 0.42,
+    die: "#d7dee8",
+    dieHot: "#f4f7fb",
+    ring: "#8e9bab",
+    presence: 0.7,
   },
   wartable: {
-    die: "#c4a36a",
-    dieHot: "#f0e4d0",
-    ring: "#5c4030",
-    presence: 0.34,
+    die: "#c9a36a",
+    dieHot: "#f3e6d2",
+    ring: "#5c382c",
+    presence: 0.68,
   },
 };
 
