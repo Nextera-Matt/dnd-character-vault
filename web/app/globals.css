@@ -351,7 +351,7 @@ button {
 }
 
 /* Weavefield: fixed R3F canvas behind content, above the CSS veil so the
-   fallback still reads when WebGL or the CDN fails. */
+   page still reads when WebGL is unavailable. */
 .weavefield {
   position: fixed;
   inset: 0;

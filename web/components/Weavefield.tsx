@@ -17,45 +17,80 @@ import {
   type WeavePalette,
 } from "@/lib/weave";
 
-type NodeDef = {
-  base: THREE.Vector3;
-  phase: number;
-  speed: number;
+type DieKind = "d4" | "d6" | "d8" | "d12" | "d20";
+
+type DieDef = {
+  kind: DieKind;
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
   hot: boolean;
+  phase: number;
+  spin: number;
+  tilt: number;
+  yaw: number;
 };
 
-function buildNodes(count: number): NodeDef[] {
-  const layers = [-4.5, -1.5, 1.5, 4.5];
-  return Array.from({ length: count }, (_, i) => ({
-    base: new THREE.Vector3(
-      layers[i % layers.length] + (Math.random() - 0.5) * 2.2,
-      (Math.random() - 0.5) * 5.2,
-      (Math.random() - 0.5) * 3.0,
-    ),
-    phase: Math.random() * Math.PI * 2,
-    speed: 0.25 + Math.random() * 0.5,
-    hot: Math.random() < 0.18,
-  }));
+/** Kept off the center of the page, where the sheet and forms sit. */
+const DICE: DieDef[] = [
+  { kind: "d20", x: -4.6, y: 1.5, z: -0.6, scale: 0.78, hot: true, phase: 0.4, spin: 0.18, tilt: 0.35, yaw: 0.22 },
+  { kind: "d12", x: 4.8, y: -0.4, z: -0.2, scale: 0.66, hot: false, phase: 1.7, spin: 0.14, tilt: 0.2, yaw: 0.28 },
+  { kind: "d8", x: -3.6, y: -1.7, z: 0.9, scale: 0.5, hot: false, phase: 2.4, spin: 0.22, tilt: 0.45, yaw: 0.16 },
+  { kind: "d6", x: 3.5, y: 1.9, z: 0.4, scale: 0.44, hot: true, phase: 0.9, spin: 0.16, tilt: 0.12, yaw: 0.3 },
+  { kind: "d4", x: 1.8, y: -2.3, z: -1.4, scale: 0.42, hot: false, phase: 3.1, spin: 0.2, tilt: 0.5, yaw: 0.18 },
+  { kind: "d20", x: -1.4, y: 2.5, z: -2.2, scale: 0.4, hot: false, phase: 4.2, spin: 0.12, tilt: 0.28, yaw: 0.24 },
+  { kind: "d8", x: 5.4, y: 0.5, z: -1.8, scale: 0.36, hot: false, phase: 5.1, spin: 0.19, tilt: 0.4, yaw: 0.14 },
+  { kind: "d6", x: -5.3, y: 0.15, z: -1.6, scale: 0.36, hot: false, phase: 2.2, spin: 0.15, tilt: 0.22, yaw: 0.26 },
+  { kind: "d12", x: 0.2, y: -2.7, z: -2.5, scale: 0.46, hot: false, phase: 1.1, spin: 0.11, tilt: 0.33, yaw: 0.2 },
+  { kind: "d4", x: -2.4, y: 2.15, z: 0.7, scale: 0.34, hot: false, phase: 3.8, spin: 0.17, tilt: 0.48, yaw: 0.12 },
+];
+
+function solidGeometry(kind: DieKind): THREE.BufferGeometry {
+  switch (kind) {
+    case "d4":
+      return new THREE.TetrahedronGeometry(1);
+    case "d6":
+      return new THREE.BoxGeometry(1.15, 1.15, 1.15);
+    case "d8":
+      return new THREE.OctahedronGeometry(1);
+    case "d12":
+      return new THREE.DodecahedronGeometry(0.92);
+    case "d20":
+      return new THREE.IcosahedronGeometry(1);
+  }
 }
 
-function buildEdges(nodes: NodeDef[]): Array<[number, number]> {
-  const pairs: Array<[number, number]> = [];
-  nodes.forEach((n, i) => {
-    const dists = nodes
-      .map((m, j) => ({ j, d: j === i ? Infinity : n.base.distanceTo(m.base) }))
-      .sort((a, b) => a.d - b.d);
-    pairs.push([i, dists[0].j]);
-    if (i % 3 === 0 && dists[1]) pairs.push([i, dists[1].j]);
-  });
-  return pairs;
+function loopGeometry(radius: number, segments: number): THREE.BufferGeometry {
+  const positions = new Float32Array((segments + 1) * 3);
+  for (let i = 0; i <= segments; i++) {
+    const angle = (i / segments) * Math.PI * 2;
+    positions[i * 3] = Math.cos(angle) * radius;
+    positions[i * 3 + 1] = 0;
+    positions[i * 3 + 2] = Math.sin(angle) * radius;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  return geo;
 }
 
-function nodePos(nodes: NodeDef[], i: number, out: THREE.Vector3, time: number): THREE.Vector3 {
-  const n = nodes[i];
-  out.copy(n.base);
-  out.y += Math.sin(time * n.speed + n.phase) * 0.18;
-  out.x += Math.cos(time * n.speed * 0.7 + n.phase) * 0.12;
-  return out;
+function tickGeometry(inner: number, outer: number, count: number): THREE.BufferGeometry {
+  const positions = new Float32Array(count * 2 * 3);
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const o = i * 6;
+    positions[o] = c * inner;
+    positions[o + 1] = 0;
+    positions[o + 2] = s * inner;
+    positions[o + 3] = c * outer;
+    positions[o + 4] = 0;
+    positions[o + 5] = s * outer;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  return geo;
 }
 
 function WeaveScene({
@@ -69,70 +104,66 @@ function WeaveScene({
   reduced: boolean;
   coarse: boolean;
 }) {
-  const { camera, gl } = useThree();
-  const nodes = useMemo(() => buildNodes(coarse ? 42 : 72), [coarse]);
-  const edges = useMemo(() => buildEdges(nodes), [nodes]);
-  const packetCount = coarse ? 22 : 40;
+  const { camera, gl, invalidate } = useThree();
+  const dice = useMemo(() => (coarse ? DICE.slice(0, 6) : DICE), [coarse]);
+  const elapsed = useRef(0);
 
-  const nodeGeo = useMemo(() => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(nodes.length * 3), 3));
-    geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(nodes.length * 3), 3));
-    return geo;
-  }, [nodes]);
+  const geos = useMemo(() => {
+    const kinds: DieKind[] = ["d4", "d6", "d8", "d12", "d20"];
+    const map = {} as Record<DieKind, THREE.EdgesGeometry>;
+    kinds.forEach((kind) => {
+      const solid = solidGeometry(kind);
+      map[kind] = new THREE.EdgesGeometry(solid, 1);
+      solid.dispose();
+    });
+    return map;
+  }, []);
 
-  const edgeGeo = useMemo(() => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(edges.length * 6), 3));
-    return geo;
-  }, [edges]);
-
-  useEffect(() => () => {
-    nodeGeo.dispose();
-    edgeGeo.dispose();
-  }, [nodeGeo, edgeGeo]);
-
-  const packets = useMemo(
-    () =>
-      Array.from({ length: packetCount }, () => ({
-        edge: Math.floor(Math.random() * edges.length),
-        t: Math.random(),
-        speed: 0.15 + Math.random() * 0.35,
-      })),
-    [edges.length, packetCount],
-  );
-  const alerts = useMemo(
-    () =>
-      Array.from({ length: 6 }, () => ({
-        edge: Math.floor(Math.random() * edges.length),
-        t: Math.random(),
-        speed: 0.25 + Math.random() * 0.3,
-      })),
-    [edges.length],
+  const rings = useMemo(
+    () => ({
+      outer: loopGeometry(5.4, 96),
+      inner: loopGeometry(3.7, 72),
+      hex: loopGeometry(2.15, 6),
+      ticks: tickGeometry(4.85, 5.4, 12),
+      marks: tickGeometry(3.35, 3.7, 4),
+    }),
+    [],
   );
 
-  const packetRef = useRef<THREE.InstancedMesh>(null);
-  const alertRef = useRef<THREE.InstancedMesh>(null);
-  const edgeMatRef = useRef<THREE.LineBasicMaterial>(null);
-  const nodeMatRef = useRef<THREE.PointsMaterial>(null);
+  const dieMat = useMemo(
+    () => new THREE.LineBasicMaterial({ transparent: true, opacity: 0.45, depthWrite: false }),
+    [],
+  );
+  const accentMat = useMemo(
+    () => new THREE.LineBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false }),
+    [],
+  );
+  const ringMat = useMemo(
+    () => new THREE.LineBasicMaterial({ transparent: true, opacity: 0.2, depthWrite: false }),
+    [],
+  );
 
+  useEffect(() => {
+    dieMat.color.set(palette.die);
+    accentMat.color.set(palette.dieHot);
+    ringMat.color.set(palette.ring);
+    invalidate();
+  }, [accentMat, dieMat, invalidate, palette, ringMat]);
+
+  const dieRefs = useRef<Array<THREE.Group | null>>([]);
+  const ringRef = useRef<THREE.Group>(null);
   const target = useRef<WeaveMood>({ ...mood });
   const current = useRef<WeaveMood>({ ...mood });
   const mouse = useRef({ x: 0, y: 0 });
   const scroll = useRef(0);
   const impulse = useRef<{ mood: FlowImpulse; until: number } | null>(null);
-  const colors = useMemo(
-    () => ({
-      node: new THREE.Color(palette.node),
-      nodeHot: new THREE.Color(palette.nodeHot),
-    }),
-    [palette],
-  );
+  const perspective = camera as THREE.PerspectiveCamera;
 
   useEffect(() => {
     target.current = { ...mood };
     if (reduced) current.current = { ...mood };
-  }, [mood, reduced]);
+    invalidate();
+  }, [invalidate, mood, reduced]);
 
   useEffect(() => {
     if (reduced) return;
@@ -166,17 +197,9 @@ function WeaveScene({
     };
   }, [reduced]);
 
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const tmpA = useMemo(() => new THREE.Vector3(), []);
-  const tmpB = useMemo(() => new THREE.Vector3(), []);
-  const clock = useMemo(() => new THREE.Clock(), []);
-  const perspective = camera as THREE.PerspectiveCamera;
-
-  useFrame(() => {
+  useFrame((_, delta) => {
     if (document.hidden) return;
-    const time = clock.getElapsedTime();
-    const t = reduced ? 0 : time;
-
+    const dt = Math.min(delta, 0.05);
     const k = reduced ? 1 : 0.04;
     const goal = target.current;
     const cur = current.current;
@@ -188,100 +211,60 @@ function WeaveScene({
       cur[key] += (Number(g) - Number(cur[key])) * k;
     });
 
-    const dive = reduced ? 0 : scroll.current * 1.5;
+    const dive = reduced ? 0 : scroll.current * 1.1;
     const camZ = cur.camZ + (typeof live?.camZ === "number" && live.camZ < 0 ? live.camZ : 0) - dive;
-    perspective.position.x += ((reduced || coarse ? 0 : mouse.current.x * 0.7) - perspective.position.x) * 0.03;
-    perspective.position.y += ((cur.camY - (reduced || coarse ? 0 : mouse.current.y * 0.5)) - perspective.position.y) * 0.03;
+    const sway = reduced || coarse ? 0 : 1;
+    perspective.position.x += (mouse.current.x * 0.35 * sway - perspective.position.x) * 0.03;
+    perspective.position.y += (cur.camY - mouse.current.y * 0.22 * sway - perspective.position.y) * 0.03;
     perspective.position.z += (camZ - perspective.position.z) * 0.03;
-    perspective.lookAt(0, 0, 0);
-    perspective.rotation.z += (cur.rotY * 0.15 - perspective.rotation.z) * 0.03;
+    perspective.lookAt(0, -0.4, 0);
+    perspective.rotation.z += (cur.rotY * 0.08 - perspective.rotation.z) * 0.03;
 
-    if (edgeMatRef.current) edgeMatRef.current.opacity = cur.edge;
+    const ink = palette.presence * Math.min(1, 0.55 + cur.edge);
+    dieMat.opacity = ink;
+    accentMat.opacity = Math.min(1, ink * 1.2);
+    ringMat.opacity = ink * 0.42;
     gl.domElement.style.opacity = String(cur.dim);
 
-    const p = nodeGeo.attributes.position as THREE.BufferAttribute;
-    const c = nodeGeo.attributes.color as THREE.BufferAttribute;
-    for (let i = 0; i < nodes.length; i++) {
-      nodePos(nodes, i, tmpA, t);
-      p.setXYZ(i, tmpA.x, tmpA.y, tmpA.z);
-      const col = nodes[i].hot ? colors.nodeHot : colors.node;
-      c.setXYZ(i, col.r, col.g, col.b);
-    }
-    p.needsUpdate = true;
-    c.needsUpdate = true;
-
-    const ep = edgeGeo.attributes.position as THREE.BufferAttribute;
-    edges.forEach(([a, b], idx) => {
-      nodePos(nodes, a, tmpA, t);
-      nodePos(nodes, b, tmpB, t);
-      ep.setXYZ(idx * 2, tmpA.x, tmpA.y, tmpA.z);
-      ep.setXYZ(idx * 2 + 1, tmpB.x, tmpB.y, tmpB.z);
+    const spinScale = reduced ? 0 : dt * cur.flow;
+    elapsed.current += spinScale;
+    dice.forEach((die, i) => {
+      const group = dieRefs.current[i];
+      if (!group) return;
+      const bob = reduced ? 0 : Math.sin(elapsed.current * die.spin * 6 + die.phase) * 0.1;
+      group.position.set(die.x, die.y + bob, die.z);
+      group.rotation.x += spinScale * die.tilt;
+      group.rotation.y += spinScale * die.yaw;
     });
-    ep.needsUpdate = true;
-
-    const dt = reduced ? 0 : 0.016 * cur.flow;
-    const packetMesh = packetRef.current;
-    if (packetMesh) {
-      packets.forEach((pkt, i) => {
-        pkt.t += pkt.speed * dt;
-        if (pkt.t > 1) {
-          pkt.t = 0;
-          pkt.edge = Math.floor(Math.random() * edges.length);
-        }
-        const [a, b] = edges[pkt.edge];
-        nodePos(nodes, a, tmpA, t);
-        nodePos(nodes, b, tmpB, t);
-        dummy.position.lerpVectors(tmpA, tmpB, pkt.t);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        packetMesh.setMatrixAt(i, dummy.matrix);
-      });
-      packetMesh.instanceMatrix.needsUpdate = true;
-    }
-    const alertMesh = alertRef.current;
-    if (alertMesh) {
-      alerts.forEach((al, i) => {
-        al.t += al.speed * dt;
-        if (al.t > 1) {
-          al.t = 0;
-          al.edge = Math.floor(Math.random() * edges.length);
-        }
-        const [a, b] = edges[al.edge];
-        nodePos(nodes, a, tmpA, t);
-        nodePos(nodes, b, tmpB, t);
-        dummy.position.lerpVectors(tmpA, tmpB, al.t);
-        dummy.scale.setScalar(1.5);
-        dummy.updateMatrix();
-        alertMesh.setMatrixAt(i, dummy.matrix);
-      });
-      alertMesh.instanceMatrix.needsUpdate = true;
+    if (ringRef.current && !reduced) {
+      ringRef.current.rotation.y += dt * 0.05 * cur.flow;
     }
   });
 
   return (
     <group>
-      <points geometry={nodeGeo}>
-        <pointsMaterial
-          ref={nodeMatRef}
-          size={0.11}
-          vertexColors
-          transparent
-          opacity={0.95}
-          sizeAttenuation
-          depthWrite={false}
-        />
-      </points>
-      <lineSegments geometry={edgeGeo}>
-        <lineBasicMaterial ref={edgeMatRef} color={palette.edge} transparent opacity={0.22} depthWrite={false} />
-      </lineSegments>
-      <instancedMesh ref={packetRef} args={[undefined, undefined, packetCount]} frustumCulled={false}>
-        <sphereGeometry args={[0.05, 8, 8]} />
-        <meshBasicMaterial color={palette.packet} transparent opacity={0.9} depthWrite={false} />
-      </instancedMesh>
-      <instancedMesh ref={alertRef} args={[undefined, undefined, 6]} frustumCulled={false}>
-        <sphereGeometry args={[0.05, 8, 8]} />
-        <meshBasicMaterial color={palette.alert} transparent opacity={0.95} depthWrite={false} />
-      </instancedMesh>
+      <group ref={ringRef} position={[0, -3.15, 0]}>
+        <lineLoop geometry={rings.outer} material={ringMat} />
+        <lineLoop geometry={rings.inner} material={ringMat} />
+        <lineLoop geometry={rings.hex} material={ringMat} />
+        <lineSegments geometry={rings.ticks} material={ringMat} />
+        <lineSegments geometry={rings.marks} material={ringMat} />
+      </group>
+      {dice.map((die, i) => (
+        <group
+          key={`${die.kind}-${i}`}
+          ref={(node) => {
+            if (node && dieRefs.current[i] !== node) {
+              node.rotation.set(die.phase, die.phase * 0.7, die.phase * 0.25);
+            }
+            dieRefs.current[i] = node;
+          }}
+          position={[die.x, die.y, die.z]}
+          scale={die.scale}
+        >
+          <lineSegments geometry={geos[die.kind]} material={die.hot ? accentMat : dieMat} />
+        </group>
+      ))}
     </group>
   );
 }
@@ -315,7 +298,7 @@ export function Weavefield() {
       <Canvas
         dpr={[1, coarse ? 1.5 : 2]}
         gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
-        camera={{ position: [0, 0.6, 11], fov: 48, near: 0.1, far: 100 }}
+        camera={{ position: [0, 1.15, 12.2], fov: 46, near: 0.1, far: 100 }}
         frameloop={reduced ? "demand" : "always"}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);

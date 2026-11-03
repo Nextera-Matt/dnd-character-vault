@@ -10,20 +10,20 @@ export type WeaveMood = {
 };
 
 export type WeavePalette = {
-  node: string;
-  nodeHot: string;
-  edge: string;
-  packet: string;
-  alert: string;
+  die: string;
+  dieHot: string;
+  ring: string;
+  /** How loudly the dice sit behind the page. Light rooms stay quieter. */
+  presence: number;
 };
 
 /** Route moods: the camera's scroll journey, one stance per rite. */
 export const WEAVE_MOODS: Record<string, WeaveMood> = {
-  gate: { camZ: 11, camY: 0.6, rotY: 0, edge: 0.22, flow: 1.0, dim: 0.85 },
-  vault: { camZ: 9.5, camY: 0.2, rotY: 0.35, edge: 0.16, flow: 0.7, dim: 0.4 },
-  table: { camZ: 8, camY: -0.2, rotY: -0.3, edge: 0.3, flow: 1.5, dim: 0.5 },
-  rite: { camZ: 9.5, camY: 0.1, rotY: 0.25, edge: 0.2, flow: 0.9, dim: 0.4 },
-  lore: { camZ: 11, camY: 0.6, rotY: 0, edge: 0.22, flow: 0.8, dim: 0.55 },
+  gate: { camZ: 12.2, camY: 1.15, rotY: 0, edge: 0.28, flow: 0.62, dim: 0.7 },
+  vault: { camZ: 13.2, camY: 1.45, rotY: 0.18, edge: 0.16, flow: 0.38, dim: 0.36 },
+  table: { camZ: 10.6, camY: 0.45, rotY: -0.12, edge: 0.34, flow: 0.85, dim: 0.48 },
+  rite: { camZ: 13.6, camY: 1.55, rotY: 0.08, edge: 0.14, flow: 0.32, dim: 0.28 },
+  lore: { camZ: 12.6, camY: 1.25, rotY: 0, edge: 0.2, flow: 0.42, dim: 0.4 },
 };
 
 export function moodForPath(pathname: string): { key: string; mood: WeaveMood } {
@@ -35,35 +35,31 @@ export function moodForPath(pathname: string): { key: string; mood: WeaveMood } 
   return { key: "lore", mood: WEAVE_MOODS.lore };
 }
 
-/** Theme palettes: the same weave, lit like each theme's room. */
+/** Theme palettes: the same dice, inked like each theme's room. */
 export const WEAVE_PALETTES: Record<string, WeavePalette> = {
   "": {
-    node: "#8a6b2e",
-    nodeHot: "#d4a54a",
-    edge: "#5a3d72",
-    packet: "#efe6d2",
-    alert: "#b45a4a",
+    die: "#c4964a",
+    dieHot: "#efe6d2",
+    ring: "#6a4a86",
+    presence: 0.58,
   },
   candlehall: {
-    node: "#b06a32",
-    nodeHot: "#8a4b1e",
-    edge: "#6b4a32",
-    packet: "#2a2218",
-    alert: "#9a3328",
+    die: "#7a4a28",
+    dieHot: "#5c3218",
+    ring: "#a07848",
+    presence: 0.24,
   },
   seaglass: {
-    node: "#2e6b62",
-    nodeHot: "#e0a34a",
-    edge: "#1f4a44",
-    packet: "#dceae6",
-    alert: "#c45a48",
+    die: "#6eaea4",
+    dieHot: "#e0a34a",
+    ring: "#3d8f84",
+    presence: 0.46,
   },
   wartable: {
-    node: "#6a7240",
-    nodeHot: "#c7d36a",
-    edge: "#3a4030",
-    packet: "#eceae4",
-    alert: "#d45a48",
+    die: "#8d9660",
+    dieHot: "#c7d36a",
+    ring: "#4a5238",
+    presence: 0.3,
   },
 };
 
@@ -96,7 +92,7 @@ export function dispatchFlowImpulse(flow: FlowImpulse): void {
 
 /** Dice answers land in the scene with different signatures. */
 export function impulseForRoll(kind: RollKind): FlowImpulse {
-  if (kind === "crit") return { edge: 0.5, flow: 3.0, camZ: -1.6, dim: 0.9 };
-  if (kind === "fumble") return { edge: 0.32, flow: 0.5, camZ: 1.0, dim: 0.3 };
-  return { edge: 0.35, flow: 1.8 };
+  if (kind === "crit") return { edge: 0.55, flow: 2.2, camZ: -1.2, dim: 0.82 };
+  if (kind === "fumble") return { edge: 0.18, flow: 0.2, camZ: 1.1, dim: 0.24 };
+  return { edge: 0.4, flow: 1.35 };
 }
