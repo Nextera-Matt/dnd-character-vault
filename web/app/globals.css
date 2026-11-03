@@ -7,73 +7,73 @@
 }
 
 :root {
-  --bg: #110e0c;
-  --bg-raised: #1c1714;
+  --bg: #120c0a;
+  --bg-raised: #241610;
   --ink: #f4ead8;
-  --ink-dim: #b5a48e;
-  --gold: #e2b15a;
-  --gold-dim: #8f6232;
-  --veil: #6b3a4a;
-  --glow-a: rgba(226, 140, 64, 0.28);
-  --glow-b: rgba(120, 48, 36, 0.24);
-  --glow-c: rgba(90, 60, 120, 0.14);
-  --hairline: #3d322b;
-  --ok: #7d9a68;
-  --danger: #c45a48;
-  --surface: rgba(28, 23, 20, 0.8);
+  --ink-dim: #c4ad92;
+  --gold: #e4b15c;
+  --gold-dim: #a06a30;
+  --veil: #6e2c28;
+  --glow-a: rgba(226, 140, 50, 0.36);
+  --glow-b: rgba(120, 36, 32, 0.46);
+  --glow-c: rgba(70, 22, 18, 0.24);
+  --hairline: #5a3828;
+  --ok: #8aaa62;
+  --danger: #c4543c;
+  --surface: rgba(36, 22, 16, 0.9);
 }
 
 :root[data-theme="scriptorium"],
 :root[data-theme="candlehall"] {
-  --bg: #e6d3b0;
-  --bg-raised: #f4e7cb;
-  --ink: #2c1d12;
-  --ink-dim: #6d5340;
-  --gold: #8d2f2a;
-  --gold-dim: #6e2418;
-  --veil: #c4a15a;
-  --glow-a: rgba(196, 140, 60, 0.34);
-  --glow-b: rgba(140, 48, 36, 0.12);
-  --glow-c: rgba(255, 244, 220, 0.55);
-  --hairline: #c9b48e;
-  --ok: #3f6b3a;
-  --danger: #8d2f2a;
-  --surface: rgba(244, 231, 203, 0.86);
+  --bg: #cbb892;
+  --bg-raised: #f6edd6;
+  --ink: #24180f;
+  --ink-dim: #5e4634;
+  --gold: #9c2a24;
+  --gold-dim: #6e1c18;
+  --veil: #c6a15a;
+  --glow-a: rgba(255, 236, 200, 0.55);
+  --glow-b: rgba(156, 42, 36, 0.14);
+  --glow-c: rgba(198, 161, 90, 0.22);
+  --hairline: #8a6844;
+  --ok: #2f5c2c;
+  --danger: #9c2a24;
+  --surface: rgba(246, 237, 214, 0.96);
 }
 
 :root[data-theme="moonwell"],
 :root[data-theme="seaglass"] {
-  --bg: #0c141c;
-  --bg-raised: #14202b;
-  --ink: #e7f1f4;
-  --ink-dim: #93a8b3;
-  --gold: #e4d2a8;
-  --gold-dim: #7f9eae;
-  --veil: #24566a;
-  --glow-a: rgba(120, 180, 190, 0.22);
-  --glow-b: rgba(228, 210, 168, 0.12);
-  --glow-c: rgba(20, 50, 70, 0.45);
-  --hairline: #243846;
-  --ok: #7dbaa0;
-  --danger: #c86b62;
-  --surface: rgba(20, 32, 43, 0.82);
+  --bg: #070b12;
+  --bg-raised: #121820;
+  --ink: #e6eaf0;
+  --ink-dim: #9aa6b4;
+  --gold: #d7dee8;
+  --gold-dim: #8e9bab;
+  --veil: #2a3544;
+  --glow-a: rgba(214, 222, 232, 0.18);
+  --glow-b: rgba(36, 52, 78, 0.4);
+  --glow-c: rgba(10, 16, 28, 0.35);
+  --hairline: #3a4656;
+  --ok: #9bb8a4;
+  --danger: #c47a78;
+  --surface: rgba(14, 20, 30, 0.92);
 }
 
 :root[data-theme="wartable"] {
-  --bg: #16110d;
-  --bg-raised: #221a14;
-  --ink: #f0e4d0;
-  --ink-dim: #b09b84;
-  --gold: #d2ae6a;
-  --gold-dim: #8a6236;
-  --veil: #6a3830;
-  --glow-a: rgba(210, 160, 80, 0.2);
-  --glow-b: rgba(90, 110, 60, 0.16);
-  --glow-c: rgba(90, 40, 28, 0.22);
-  --hairline: #3e3228;
-  --ok: #7f9658;
-  --danger: #c25444;
-  --surface: rgba(34, 26, 20, 0.84);
+  --bg: #1a120c;
+  --bg-raised: #2c1e14;
+  --ink: #f3e6d2;
+  --ink-dim: #c2ad94;
+  --gold: #c9a36a;
+  --gold-dim: #8d6840;
+  --veil: #5c382c;
+  --glow-a: rgba(180, 130, 70, 0.24);
+  --glow-b: rgba(70, 44, 24, 0.36);
+  --glow-c: rgba(40, 28, 16, 0.2);
+  --hairline: #6a4a32;
+  --ok: #7d8a52;
+  --danger: #b55240;
+  --surface: rgba(44, 30, 20, 0.92);
 }
 
 html,
@@ -181,7 +181,7 @@ button {
   background: var(--surface);
   backdrop-filter: blur(14px);
   border: 1px solid var(--hairline);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent);
 }
 
 .theme-switch {
