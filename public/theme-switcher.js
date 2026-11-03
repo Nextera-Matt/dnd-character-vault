@@ -3,14 +3,23 @@
 // <head> (must run before first paint, so it can't live in this async file
 // — otherwise there'd be a flash of the wrong theme before this loads).
 const THEMES = [
-  { id: '', label: 'Gothic Parchment' },
-  { id: 'erdtree-haze', label: 'Erdtree Haze' },
-  { id: 'erdtree-bloom', label: 'Erdtree Bloom' },
-  { id: 'night-sigil', label: 'Night Sigil' },
+  { id: '', label: 'Ember Veil' },
+  { id: 'scriptorium', label: 'Scriptorium' },
+  { id: 'moonwell', label: 'Moonwell' },
+  { id: 'wartable', label: 'War Table' },
 ];
 
+const LEGACY_THEMES = {
+  candlehall: 'scriptorium',
+  seaglass: 'moonwell',
+  'erdtree-haze': '',
+  'erdtree-bloom': 'wartable',
+  'night-sigil': 'moonwell',
+};
+
 function initThemeSwitcher(){
-  const current = localStorage.getItem('theme') || '';
+  const saved = localStorage.getItem('theme') || '';
+  const current = Object.prototype.hasOwnProperty.call(LEGACY_THEMES, saved) ? LEGACY_THEMES[saved] : saved;
   const wrap = document.createElement('span');
   wrap.style.cssText = 'display:inline-flex; align-items:center; gap:0.3rem;';
   const select = document.createElement('select');
