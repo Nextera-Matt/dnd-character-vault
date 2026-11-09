@@ -913,15 +913,28 @@ function SpellGrid({
               ×
             </button>
           ) : null}
-          <div className="font-[family-name:var(--font-cinzel)] outline-none" contentEditable={isOwner} suppressContentEditableWarning onInput={(e) => onChange(i, "name", e.currentTarget.textContent || "")}>
-            {s.name}
-          </div>
-          <div className="font-[family-name:var(--font-mono)] text-[0.66rem] uppercase text-[var(--veil)] outline-none" contentEditable={isOwner} suppressContentEditableWarning onInput={(e) => onChange(i, "tag", e.currentTarget.textContent || "")}>
-            {s.tag}
-          </div>
-          <div className="text-sm text-[var(--ink-dim)] mt-1 min-h-[1.1em] outline-none" contentEditable={isOwner} suppressContentEditableWarning onInput={(e) => onChange(i, "info", e.currentTarget.textContent || "")}>
-            {s.info || ""}
-          </div>
+          <input
+            className="font-[family-name:var(--font-cinzel)] ghost-input w-[calc(100%-1.5rem)]"
+            disabled={!isOwner}
+            aria-label="Spell name"
+            value={s.name}
+            onChange={(e) => onChange(i, "name", e.target.value)}
+          />
+          <input
+            className="font-[family-name:var(--font-mono)] text-[0.66rem] uppercase text-[var(--veil)] ghost-input w-full"
+            disabled={!isOwner}
+            aria-label="Spell source"
+            value={s.tag}
+            onChange={(e) => onChange(i, "tag", e.target.value)}
+          />
+          <input
+            className="text-sm text-[var(--ink-dim)] mt-1 ghost-input w-full"
+            disabled={!isOwner}
+            aria-label="Spell notes"
+            placeholder="Cast time · range · duration"
+            value={s.info || ""}
+            onChange={(e) => onChange(i, "info", e.target.value)}
+          />
         </div>
       ))}
     </div>
