@@ -21,6 +21,22 @@ export function ordinal(n: number): string {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
+export function spellText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+export function normalizeSpellCard(card: { name?: unknown; tag?: unknown; info?: unknown } | null | undefined): {
+  name: string;
+  tag: string;
+  info: string;
+} {
+  return {
+    name: spellText(card?.name),
+    tag: spellText(card?.tag),
+    info: spellText(card?.info),
+  };
+}
+
 export function normalizeSlots(
   slots: { level: number; total: number; used: number }[] | { total?: number; used?: number } | undefined,
 ): { level: number; total: number; used: number }[] {

@@ -18,6 +18,7 @@ import {
   initIsAuto,
   mod,
   normalizeSlots,
+  normalizeSpellCard,
   ordinal,
   parseModifier,
   skillIsAuto,
@@ -90,7 +91,13 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           const p = await api<CharacterPayload>(`/api/characters/${charId}`);
           updatedAtRef.current = p.updatedAt;
           setPayload(p);
-          setState({ ...p.data, attacks: p.data.attacks || [], slots: normalizeSlots(p.data.slots) });
+          setState({
+            ...p.data,
+            attacks: p.data.attacks || [],
+            slots: normalizeSlots(p.data.slots),
+            cantrips: (p.data.cantrips || []).map((card) => normalizeSpellCard(card)),
+            prepared: (p.data.prepared || []).map((card) => normalizeSpellCard(card)),
+          });
           setSaveLabel("reloaded");
         } catch {
           setSaveLabel("conflict — reload the page");
@@ -116,7 +123,13 @@ export default function CharacterSheet({ charId }: { charId: string }) {
       try {
         const p = await api<CharacterPayload>(`/api/characters/${charId}`);
         if (cancelled) return;
-        const data = { ...p.data, attacks: p.data.attacks || [], slots: normalizeSlots(p.data.slots) };
+        const data = {
+          ...p.data,
+          attacks: p.data.attacks || [],
+          slots: normalizeSlots(p.data.slots),
+          cantrips: (p.data.cantrips || []).map((card) => normalizeSpellCard(card)),
+          prepared: (p.data.prepared || []).map((card) => normalizeSpellCard(card)),
+        };
         ownerRef.current = p.isOwner;
         updatedAtRef.current = p.updatedAt;
         setPayload(p);
@@ -346,6 +359,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                       ...restored.data,
                       attacks: restored.data.attacks || [],
                       slots: normalizeSlots(restored.data.slots),
+                      cantrips: (restored.data.cantrips || []).map((card) => normalizeSpellCard(card)),
+                      prepared: (restored.data.prepared || []).map((card) => normalizeSpellCard(card)),
                     };
                     setState(data);
                     try {
@@ -723,7 +738,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           <SpellGrid
             items={state.cantrips}
             isOwner={isOwner}
-            onChange={(i, field, value) => patch((d) => { d.cantrips[i][field] = value; })}
+            onChange={(i, field, value) => patch((d) => { const card = d.cantrips[i]; if (card) card[field] = value; })}
             onRemove={(i) => patch((d) => { d.cantrips.splice(i, 1); })}
           />
           {isOwner ? (
@@ -735,7 +750,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           <SpellGrid
             items={state.prepared}
             isOwner={isOwner}
-            onChange={(i, field, value) => patch((d) => { d.prepared[i][field] = value; })}
+            onChange={(i, field, value) => patch((d) => { const card = d.prepared[i]; if (card) card[field] = value; })}
             onRemove={(i) => patch((d) => { d.prepared.splice(i, 1); })}
           />
           {isOwner ? (
@@ -917,14 +932,14 @@ function SpellGrid({
             className="font-[family-name:var(--font-cinzel)] ghost-input w-[calc(100%-1.5rem)]"
             disabled={!isOwner}
             aria-label="Spell name"
-            value={s.name}
+            value={s?.name ?? ""}
             onChange={(e) => onChange(i, "name", e.target.value)}
           />
           <input
             className="font-[family-name:var(--font-mono)] text-[0.66rem] uppercase text-[var(--veil)] ghost-input w-full"
             disabled={!isOwner}
             aria-label="Spell source"
-            value={s.tag}
+            value={s?.tag ?? ""}
             onChange={(e) => onChange(i, "tag", e.target.value)}
           />
           <input
@@ -932,7 +947,7 @@ function SpellGrid({
             disabled={!isOwner}
             aria-label="Spell notes"
             placeholder="Cast time · range · duration"
-            value={s.info || ""}
+            value={s?.info ?? ""}
             onChange={(e) => onChange(i, "info", e.target.value)}
           />
         </div>

@@ -691,22 +691,36 @@ function ordinal(n){
   return n + (s[(v-20)%10] || s[v] || s[0]);
 }
 
+function escText(s){
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
 function renderSpellGrid(elId, arr){
   const grid = $(elId);
   grid.innerHTML = '';
+  if(!Array.isArray(arr)) return;
   arr.forEach((s,i)=>{
+    if(!s || typeof s !== 'object') return;
+    s.name = s.name || '';
+    s.tag = s.tag || '';
+    s.info = s.info || '';
     const div = document.createElement('div');
     div.className = 'spell-card';
     div.innerHTML = `
       <button class="rm" data-i="${i}">×</button>
-      <div class="s-name" contenteditable="true" data-i="${i}" data-field="name">${s.name}</div>
-      <div class="s-tag" contenteditable="true" data-i="${i}" data-field="tag">${s.tag}</div>
-      <div class="s-info" contenteditable="true" data-i="${i}" data-field="info" data-placeholder="Cast time · range · duration">${s.info || ''}</div>
+      <div class="s-name" contenteditable="true" data-i="${i}" data-field="name">${escText(s.name)}</div>
+      <div class="s-tag" contenteditable="true" data-i="${i}" data-field="tag">${escText(s.tag)}</div>
+      <div class="s-info" contenteditable="true" data-i="${i}" data-field="info" data-placeholder="Cast time · range · duration">${escText(s.info)}</div>
     `;
     grid.appendChild(div);
   });
   grid.querySelectorAll('[contenteditable]').forEach(el=>{
-    el.addEventListener('input', e=>{ arr[+e.target.dataset.i][e.target.dataset.field] = e.target.textContent; saveState(); });
+    el.addEventListener('input', e=>{
+      const card = arr[+e.target.dataset.i];
+      if(!card) return;
+      card[e.target.dataset.field] = e.target.textContent;
+      saveState();
+    });
   });
   grid.querySelectorAll('.rm').forEach(btn=>{ btn.addEventListener('click', e=>{ arr.splice(+e.target.dataset.i,1); renderSpellGrid(elId,arr); saveState(); }); });
 }
