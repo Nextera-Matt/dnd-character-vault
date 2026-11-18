@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Cinzel, EB_Garamond, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { AmbientLayer } from "@/components/AmbientLayer";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AttuneBoot, SessionHud } from "@/components/Hud";
@@ -11,23 +11,38 @@ export const metadata: Metadata = {
   description: "A small multi-session D&D character sheet app.",
 };
 
-const cinzel = Cinzel({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
+// Local faces so the static export does not fetch Google Fonts CSS at build time.
+const cinzel = localFont({
+  src: [
+    { path: "./fonts/Cinzel-latin-500.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/Cinzel-latin-600.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/Cinzel-latin-700.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-cinzel",
+  display: "swap",
 });
 
-const garamond = EB_Garamond({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  style: ["normal", "italic"],
+const garamond = localFont({
+  src: [
+    { path: "./fonts/EBGaramond-latin-400.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/EBGaramond-latin-500.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/EBGaramond-latin-600.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/EBGaramond-latin-400-italic.woff2", weight: "400", style: "italic" },
+    { path: "./fonts/EBGaramond-latin-500-italic.woff2", weight: "500", style: "italic" },
+    { path: "./fonts/EBGaramond-latin-600-italic.woff2", weight: "600", style: "italic" },
+  ],
   variable: "--font-garamond",
+  display: "swap",
 });
 
-const mono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+const mono = localFont({
+  src: [
+    { path: "./fonts/JetBrainsMono-latin-400.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/JetBrainsMono-latin-500.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/JetBrainsMono-latin-600.woff2", weight: "600", style: "normal" },
+  ],
   variable: "--font-mono",
+  display: "swap",
 });
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
