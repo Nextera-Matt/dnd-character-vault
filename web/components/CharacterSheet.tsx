@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AutocompleteInput } from "@/components/AutocompleteInput";
@@ -12,14 +12,29 @@ import {
   LANGUAGE_LIST,
   SKILL_LIST,
   WEAPON_LIST,
+  abilityScore,
+  characterLevel,
   derivedInit,
   derivedSkillVal,
+  detectSheetClass,
   fmtMod,
+  hasElvenLineage,
   initIsAuto,
+  isShadowSorcerer,
   mod,
+  gearText,
+  advanceSorcererFrom3To4,
   normalizeSlots,
   normalizeSpellCard,
   ordinal,
+  resolveCast,
+  levelUpCantrip,
+  levelUpPreparedSpell,
+  rollDie,
+  sorcererCantrips,
+  sorcererPrepared,
+  spellHasCombatRoll,
+  storedCharacterLevel,
   parseModifier,
   skillIsAuto,
 } from "@/lib/sheet";
@@ -37,17 +52,15 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   const [moveTo, setMoveTo] = useState("");
   const [mode, setMode] = useState<"chronicle" | "table">("chronicle");
   const [page, setPage] = useState("vitals");
+  const [levelGuide, setLevelGuide] = useState<{ from: number; to: number; chaAtOpen: number } | null>(null);
   const dice = useRef<DiceHandle | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlight = useRef(false);
+  const saveRequested = useRef(false);
   const stateRef = useRef<CharacterData | null>(null);
   const payloadRef = useRef<CharacterPayload | null>(null);
   const ownerRef = useRef(true);
   const updatedAtRef = useRef("");
-
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
 
   useEffect(() => {
     payloadRef.current = payload;
@@ -60,15 +73,24 @@ export default function CharacterSheet({ charId }: { charId: string }) {
     saveTimer.current = setTimeout(() => void doSave(next), 500);
   }
 
+  // The updater only returns the next sheet. Saving happens after commit.
   function patch(mutator: (draft: CharacterData) => void) {
+    if (!stateRef.current) return;
+    saveRequested.current = true;
     setState((prev) => {
       if (!prev) return prev;
       const next = structuredClone(prev);
       mutator(next);
-      scheduleSave(next);
       return next;
     });
   }
+
+  useEffect(() => {
+    stateRef.current = state;
+    if (!state || !saveRequested.current) return;
+    saveRequested.current = false;
+    scheduleSave(state);
+  }, [state]);
 
   async function doSave(data: CharacterData) {
     if (inFlight.current) {
@@ -230,7 +252,58 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
   const isOwner = payload.isOwner;
   const table = mode === "table";
-  const slots = Array.isArray(state.slots) ? state.slots : normalizeSlots(state.slots);
+  const sheet = state;
+  const slots = Array.isArray(sheet.slots) ? sheet.slots : normalizeSlots(sheet.slots);
+  const gear = Array.isArray(state.gear) ? state.gear : [];
+  const spellNames = new Set(
+    [...(state.cantrips || []), ...(state.prepared || [])]
+      .map((spell) => (spell?.name || "").trim().toLowerCase())
+      .filter((name) => name.length > 0),
+  );
+  const tableSpells = [
+    ...(state.cantrips || []).map((spell, index) => ({ spell, index, source: "cantrips" as const })),
+    ...(state.prepared || []).map((spell, index) => ({ spell, index, source: "prepared" as const })),
+  ].filter((row) => spellHasCombatRoll(row.spell));
+  const tableWeapons = (state.attacks || [])
+    .map((attack, index) => ({ attack, index }))
+    .filter((row) => row.attack && !spellNames.has((row.attack.name || "").trim().toLowerCase()));
+
+  function castPrepared(i: number) {
+    const current = sheet.prepared[i];
+    if (!current) return;
+    const slotTiers = Array.isArray(sheet.slots) ? sheet.slots : [];
+    const result = resolveCast(current, slotTiers);
+    if (result.level <= 0) return;
+    const spentFreeUse = result.marked == null && result.freeUsed > Math.max(0, Math.floor(Number(current.freeUsed) || 0));
+    if (result.marked == null && !spentFreeUse) {
+      setSaveLabel(`no slot for ${current.name || "spell"}`);
+      return;
+    }
+    patch((d) => {
+      const spell = d.prepared[i];
+      if (!spell) return;
+      spell.level = result.level;
+      spell.freeUsed = result.freeUsed;
+      if (result.marked != null) d.slots = result.slots;
+    });
+  }
+
+  function commitLevel(next: number) {
+    const current = stateRef.current;
+    if (!current) return;
+    const prev = characterLevel(current);
+    const stored = storedCharacterLevel(current);
+    if (stored === next && prev === next) return;
+    const chaAtOpen = abilityScore(current.abilities, "CHA");
+    patch((d) => {
+      d.vitals.level = next;
+      if (typeof d.level === "number") d.level = next;
+    });
+    if (prev != null && next === prev + 1) setLevelGuide({ from: prev, to: next, chaAtOpen });
+    else setLevelGuide(null);
+  }
+
+  const shownLevel = characterLevel(state);
 
   return (
     <MotionPage>
@@ -381,46 +454,73 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         </div>
       ) : null}
 
-      <header className={`text-center pt-14 pb-8 px-6 relative overflow-hidden ${mode === "table" ? "pt-8 pb-4" : ""}`}>
+      <header className={`text-center pt-14 pb-8 px-6 relative ${mode === "table" ? "pt-8 pb-4" : ""}`}>
+        <div className="overflow-hidden">
         <h1 className="font-[family-name:var(--font-cinzel)] text-[clamp(2rem,6vw,3rem)] text-[var(--gold)]">
-          <span
+          <CaretEditable
+            as="span"
             className="inline-block min-w-[200px] outline-none"
-            contentEditable={isOwner}
-            suppressContentEditableWarning
-            aria-label="Character name"
-            onInput={(e) => patch((d) => { d.charName = e.currentTarget.textContent || ""; })}
-          >
-            {state.charName}
-          </span>
+            editable={isOwner}
+            ariaLabel="Character name"
+            value={state.charName}
+            onValue={(next) => patch((d) => { d.charName = next; })}
+          />
         </h1>
         {mode === "chronicle" ? (
-        <div
+        <CaretEditable
+          as="div"
           className="mt-2 italic text-[var(--ink-dim)] text-[1.1rem] outline-none"
-          contentEditable={isOwner}
-          suppressContentEditableWarning
-          aria-label="Character subtitle"
-          dangerouslySetInnerHTML={{ __html: state.subtitle }}
-          onInput={(e) => patch((d) => { d.subtitle = e.currentTarget.innerHTML; })}
+          editable={isOwner}
+          ariaLabel="Character subtitle"
+          html
+          value={state.subtitle}
+          onValue={(next) => patch((d) => { d.subtitle = next; })}
         />
+        ) : null}
+        </div>
+        <div className={`mx-auto flex flex-wrap items-center justify-center gap-3 ${table ? "mt-3 max-w-[920px]" : "mt-4 max-w-[640px]"}`}>
+          <label
+            className="inline-flex items-center gap-2 font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]"
+            title="Editing the subtitle does not level you up."
+          >
+            Level
+            <LevelField level={shownLevel} disabled={!isOwner} onCommit={commitLevel} />
+          </label>
+          {detectSheetClass(state) === "sorcerer" && typeof state.vitals.sorceryPoints === "number" ? (
+            <span className="font-[family-name:var(--font-mono)] text-xs text-[var(--ink-dim)]">
+              Sorcery points {state.vitals.sorceryPoints}
+            </span>
+          ) : null}
+        </div>
+        {levelGuide && isOwner ? (
+          <LevelGuide
+            key={`${levelGuide.from}-${levelGuide.to}`}
+            data={state}
+            from={levelGuide.from}
+            to={levelGuide.to}
+            chaAtOpen={levelGuide.chaAtOpen}
+            onPatch={patch}
+            onClose={() => setLevelGuide(null)}
+          />
         ) : null}
         <div className={`mx-auto border border-[var(--hairline)] bg-[var(--bg-raised)] ${table ? "grid grid-cols-5 max-w-[920px] mt-4" : "flex justify-center flex-wrap max-w-[640px] mt-8"}`}>
           <Vital label="AC" disabled={!isOwner} value={state.vitals.ac} onChange={(n) => patch((d) => { d.vitals.ac = n; })} table={table} />
           <div className={`text-center border-r border-[var(--hairline)] flex flex-col justify-center ${table ? "min-h-[7.5rem] px-2 py-3" : "flex-1 min-w-[90px] py-4"}`}>
             <div className={`font-[family-name:var(--font-mono)] flex items-center justify-center ${table ? "text-4xl" : "text-[1.6rem]"}`}>
-              <input className={`${table ? "w-[3.2ch]" : "w-10"} text-center ghost-input`} type="number" disabled={!isOwner} aria-label="Current HP" value={state.vitals.hpCur} onChange={(e) => patch((d) => { d.vitals.hpCur = Number(e.target.value) || 0; })} />
+              <CaretInput className={`${table ? "w-[3.2ch]" : "w-10"} text-center ghost-input`} type="text" inputMode="numeric" disabled={!isOwner} aria-label="Current HP" value={state.vitals.hpCur} onValue={(raw) => patch((d) => { d.vitals.hpCur = Number(raw) || 0; })} />
               <span className="text-[var(--ink-dim)]">/</span>
-              <input className={`${table ? "w-[3.2ch]" : "w-10"} text-center ghost-input`} type="number" disabled={!isOwner} aria-label="Max HP" value={state.vitals.hpMax} onChange={(e) => patch((d) => { d.vitals.hpMax = Number(e.target.value) || 0; })} />
+              <CaretInput className={`${table ? "w-[3.2ch]" : "w-10"} text-center ghost-input`} type="text" inputMode="numeric" disabled={!isOwner} aria-label="Max HP" value={state.vitals.hpMax} onValue={(raw) => patch((d) => { d.vitals.hpMax = Number(raw) || 0; })} />
             </div>
             <div className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]">HP</div>
           </div>
           <Vital label="Speed" disabled={!isOwner} value={state.vitals.speed} onChange={(n) => patch((d) => { d.vitals.speed = n; })} table={table} />
           <div className={`text-center border-r border-[var(--hairline)] flex flex-col justify-center ${table ? "min-h-[7.5rem] px-2 py-3" : "flex-1 min-w-[90px] py-4"}`}>
-            <input
+            <CaretInput
               className={`font-[family-name:var(--font-mono)] text-center ghost-input w-full ${table ? "text-3xl" : "text-[1.6rem]"}`}
               disabled={!isOwner || initIsAuto(state.vitals)}
               aria-label="Initiative"
               value={initIsAuto(state.vitals) ? derivedInit(state.abilities) : state.vitals.init}
-              onChange={(e) => patch((d) => { d.vitals.init = e.target.value; })}
+              onValue={(raw) => patch((d) => { d.vitals.init = raw; })}
             />
             <div className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)] flex items-center justify-center gap-2">
               Init
@@ -462,14 +562,14 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         </div>
         <label className={`mx-auto mt-3 text-sm text-[var(--ink-dim)] ${table ? "flex items-center gap-3 max-w-[920px] text-left" : "block max-w-[640px] text-center"}`}>
           <span className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase shrink-0">Conditions</span>
-          <input
+          <CaretInput
             className={`ghost-input ${table ? "flex-1 border-b border-dotted border-[var(--hairline)] text-left" : "block w-full mt-1 text-center"}`}
             disabled={!isOwner}
             maxLength={80}
             aria-label="Conditions"
             placeholder={isOwner ? "poisoned, concentrating…" : ""}
             value={state.vitals.conditions || ""}
-            onChange={(e) => patch((d) => { d.vitals.conditions = e.target.value; })}
+            onValue={(raw) => patch((d) => { d.vitals.conditions = raw; })}
           />
         </label>
       </header>
@@ -508,12 +608,14 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               return (
                 <div key={a.key} className={`surface text-center flex flex-col ${table ? "p-3" : "p-4"}`}>
                   <div className="font-[family-name:var(--font-cinzel)] text-xs tracking-[0.1em] text-[var(--gold-dim)]">{a.key}</div>
-                  <input
+                  <CaretInput
                     className="font-[family-name:var(--font-mono)] text-[1.5rem] text-center ghost-input w-full"
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
                     disabled={!isOwner}
+                    aria-label={`${a.key} score`}
                     value={a.score}
-                    onChange={(e) => patch((d) => { d.abilities[i].score = Number(e.target.value) || 0; })}
+                    onValue={(raw) => patch((d) => { d.abilities[i].score = Number(raw) || 0; })}
                   />
                   <div className="font-[family-name:var(--font-mono)] text-sm text-[var(--veil)]">{fmtMod(m)}</div>
                   <div className="mt-auto flex flex-col gap-1 pt-2">
@@ -566,12 +668,12 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                     />
                     Prof
                   </label>
-                  <input
+                  <CaretInput
                     className="w-12 text-right font-[family-name:var(--font-mono)] ghost-input"
                     disabled={!isOwner || auto}
                     aria-label={`${sk.name} bonus`}
                     value={shown}
-                    onChange={(e) => patch((d) => { d.skills[i].val = e.target.value; })}
+                    onValue={(raw) => patch((d) => { d.skills[i].val = raw; })}
                   />
                   <label className="text-[0.62rem] text-[var(--ink-dim)] whitespace-nowrap">
                     <input
@@ -636,22 +738,22 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                   ×
                 </button>
               ) : null}
-              <div
+              <CaretEditable
+                as="div"
                 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] outline-none"
-                contentEditable={isOwner}
-                suppressContentEditableWarning
-                onInput={(e) => patch((d) => { d.traits[i].title = e.currentTarget.textContent || ""; })}
-              >
-                {t.title}
-              </div>
-              <p
+                editable={isOwner}
+                ariaLabel="Trait title"
+                value={t.title}
+                onValue={(next) => patch((d) => { d.traits[i].title = next; })}
+              />
+              <CaretEditable
+                as="p"
                 className="m-0 mt-1 text-[var(--ink-dim)] outline-none"
-                contentEditable={isOwner}
-                suppressContentEditableWarning
-                onInput={(e) => patch((d) => { d.traits[i].body = e.currentTarget.textContent || ""; })}
-              >
-                {t.body}
-              </p>
+                editable={isOwner}
+                ariaLabel="Trait description"
+                value={t.body}
+                onValue={(next) => patch((d) => { d.traits[i].body = next; })}
+              />
             </div>
           ))}
           {isOwner ? (
@@ -663,19 +765,43 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
         <section id="attacks" className="py-12 border-b border-[var(--hairline)] book-page">
           <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">Attacks</h2>
-          {(state.attacks || []).map((a, i) => (
+          {table
+            ? tableSpells.map((row) => {
+                const level = Math.max(0, Math.floor(Number(row.spell?.level) || 0));
+                const freeLeft = Math.max(0, Math.floor(Number(row.spell?.free) || 0)) - Math.max(0, Math.floor(Number(row.spell?.freeUsed) || 0));
+                return (
+                  <SpellCombatRow
+                    key={`${row.source}-${row.index}`}
+                    spell={row.spell}
+                    castLabel={row.source === "prepared" && level > 0 ? (freeLeft > 0 ? "Free" : "Cast") : undefined}
+                    onCast={row.source === "prepared" && level > 0 ? () => castPrepared(row.index) : undefined}
+                    onHit={() => dice.current?.rollD20(parseModifier(row.spell?.bonus || "+0"), (row.spell?.name || "Spell") + " — to hit")}
+                    onDmg={() => dice.current?.rollDamage(row.spell?.damage || "0", (row.spell?.name || "Spell") + " — damage")}
+                  />
+                );
+              })
+            : null}
+          {(table ? tableWeapons : (state.attacks || []).map((attack, index) => ({ attack, index }))).map(({ attack, index }) => (
             <AttackRow
-              key={i}
-              attack={a}
+              key={index}
+              attack={{
+                name: attack?.name || "",
+                bonus: attack?.bonus || "",
+                damage: attack?.damage || "",
+                range: attack?.range || "",
+              }}
               isOwner={isOwner}
-              onChange={(next) => patch((d) => { d.attacks![i] = next; })}
-              onRemove={() => patch((d) => { d.attacks!.splice(i, 1); })}
-              onHit={() => dice.current?.rollD20(parseModifier(a.bonus), a.name + " — to hit")}
-              onDmg={() => dice.current?.rollDamage(a.damage, a.name + " — damage")}
+              onChange={(next) => patch((d) => {
+                d.attacks = d.attacks || [];
+                d.attacks[index] = next;
+              })}
+              onRemove={() => patch((d) => { d.attacks = d.attacks || []; d.attacks.splice(index, 1); })}
+              onHit={() => dice.current?.rollD20(parseModifier(attack?.bonus || "+0"), (attack?.name || "Attack") + " — to hit")}
+              onDmg={() => dice.current?.rollDamage(attack?.damage || "0", (attack?.name || "Attack") + " — damage")}
             />
           ))}
           {isOwner ? (
-            <button type="button" className="btn w-full border-dashed" onClick={() => patch((d) => { d.attacks = d.attacks || []; d.attacks.push({ name: "New Attack", bonus: "+0", damage: "1d6", range: "" }); })}>
+            <button type="button" className="btn w-full border-dashed" onClick={() => patch((d) => { d.attacks = Array.isArray(d.attacks) ? d.attacks : []; d.attacks.push({ name: "New Attack", bonus: "+0", damage: "1d6", range: "" }); })}>
               + Add attack
             </button>
           ) : null}
@@ -738,11 +864,26 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           <SpellGrid
             items={state.cantrips}
             isOwner={isOwner}
-            onChange={(i, field, value) => patch((d) => { const card = d.cantrips[i]; if (card) card[field] = value; })}
+            onChange={(i, field, value) => patch((d) => {
+              const card = d.cantrips[i];
+              if (!card) return;
+              if (field === "level") card.level = Math.max(0, Math.floor(Number(value) || 0));
+              else if (field === "name" || field === "tag" || field === "info" || field === "bonus" || field === "damage") card[field] = value;
+            })}
             onRemove={(i) => patch((d) => { d.cantrips.splice(i, 1); })}
+            onHit={(i) => {
+              const spell = state.cantrips[i];
+              if (!spell) return;
+              dice.current?.rollD20(parseModifier(spell.bonus || "+0"), spell.name + " — to hit");
+            }}
+            onDmg={(i) => {
+              const spell = state.cantrips[i];
+              if (!spell) return;
+              dice.current?.rollDamage(spell.damage || "0", spell.name + " — damage");
+            }}
           />
           {isOwner ? (
-            <button type="button" className="btn w-full border-dashed" onClick={() => patch((d) => { d.cantrips.push({ name: "New Cantrip", tag: "Custom" }); })}>
+            <button type="button" className="btn w-full border-dashed" onClick={() => patch((d) => { d.cantrips = Array.isArray(d.cantrips) ? d.cantrips : []; d.cantrips.push({ name: "New Cantrip", tag: "Custom", info: "", bonus: "+0", damage: "", level: 0, free: 0, freeUsed: 0 }); })}>
               + Add cantrip
             </button>
           ) : null}
@@ -750,11 +891,28 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           <SpellGrid
             items={state.prepared}
             isOwner={isOwner}
-            onChange={(i, field, value) => patch((d) => { const card = d.prepared[i]; if (card) card[field] = value; })}
+            onChange={(i, field, value) => patch((d) => {
+              const card = d.prepared[i];
+              if (!card) return;
+              if (field === "level") card.level = Math.max(0, Math.floor(Number(value) || 0));
+              else if (field === "name" || field === "tag" || field === "info" || field === "bonus" || field === "damage") card[field] = value;
+            })}
             onRemove={(i) => patch((d) => { d.prepared.splice(i, 1); })}
+            onHit={(i) => {
+              const spell = state.prepared[i];
+              if (!spell) return;
+              dice.current?.rollD20(parseModifier(spell.bonus || "+0"), spell.name + " — to hit");
+            }}
+            onDmg={(i) => {
+              const spell = state.prepared[i];
+              if (!spell) return;
+              dice.current?.rollDamage(spell.damage || "0", spell.name + " — damage");
+            }}
+            onCast={(i) => castPrepared(i)}
+            onRestoreFree={(i) => patch((d) => { const spell = d.prepared[i]; if (spell) spell.freeUsed = 0; })}
           />
           {isOwner ? (
-            <button type="button" className="btn w-full border-dashed" onClick={() => patch((d) => { d.prepared.push({ name: "New Spell", tag: "Custom" }); })}>
+            <button type="button" className="btn w-full border-dashed" onClick={() => patch((d) => { d.prepared = Array.isArray(d.prepared) ? d.prepared : []; d.prepared.push({ name: "New Spell", tag: "Custom", info: "", bonus: "+0", damage: "", level: 1, free: 0, freeUsed: 0 }); })}>
               + Add spell
             </button>
           ) : null}
@@ -762,31 +920,36 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
         <section id="gear" className="py-12 border-b border-[var(--hairline)] book-page">
           <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">What I Carry</h2>
-          {state.gear.map((item, i) => (
+          {gear.map((item, i) => {
+            const label = gearText(item);
+            return (
             <div key={i} className="flex items-center gap-2 py-2 border-b border-dotted border-[var(--hairline)]">
-              <span
-                className="flex-1 outline-none"
-                contentEditable={isOwner}
-                suppressContentEditableWarning
-                onInput={(e) => patch((d) => { d.gear[i] = e.currentTarget.textContent || ""; })}
-              >
-                {item}
-              </span>
+              <CaretInput
+                className="flex-1 ghost-input"
+                aria-label={`Gear item ${i + 1}`}
+                disabled={!isOwner}
+                value={label}
+                onValue={(raw) => patch((d) => {
+                  d.gear = Array.isArray(d.gear) ? d.gear : [];
+                  d.gear[i] = raw;
+                })}
+              />
               {isOwner ? (
-                <button type="button" onClick={() => patch((d) => { d.gear.splice(i, 1); })}>
+                <button type="button" onClick={() => patch((d) => { d.gear = Array.isArray(d.gear) ? d.gear : []; d.gear.splice(i, 1); })}>
                   ×
                 </button>
               ) : null}
             </div>
-          ))}
+            );
+          })}
           {isOwner ? (
-            <button type="button" className="btn w-full border-dashed mt-2" onClick={() => patch((d) => { d.gear.push("New Item"); })}>
+            <button type="button" className="btn w-full border-dashed mt-2" onClick={() => patch((d) => { d.gear = Array.isArray(d.gear) ? d.gear : []; d.gear.push("New Item"); })}>
               + Add item
             </button>
           ) : null}
           <div className="mt-4 inline-flex items-center gap-2 font-[family-name:var(--font-mono)] text-[var(--gold)] border border-[var(--gold-dim)] px-3 py-1">
             GP
-            <input className="w-16 text-right ghost-input" type="number" disabled={!isOwner} value={state.vitals.gold} onChange={(e) => patch((d) => { d.vitals.gold = Number(e.target.value) || 0; })} />
+            <CaretInput className="w-16 text-right ghost-input" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Gold" value={state.vitals.gold} onValue={(raw) => patch((d) => { d.vitals.gold = Number(raw) || 0; })} />
           </div>
         </section>
 
@@ -798,23 +961,25 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                 <div className="font-[family-name:var(--font-cinzel)] text-[0.66rem] tracking-[0.1em] uppercase text-[var(--gold-dim)] mb-1">
                   {k}
                 </div>
-                <p
+                <CaretEditable
+                  as="p"
                   className="m-0 text-[var(--ink-dim)] outline-none"
-                  contentEditable={isOwner}
-                  suppressContentEditableWarning
-                  onInput={(e) => patch((d) => { d.quad[k] = e.currentTarget.textContent || ""; })}
-                >
-                  {state.quad[k]}
-                </p>
+                  editable={isOwner}
+                  ariaLabel={k}
+                  value={state.quad[k]}
+                  onValue={(next) => patch((d) => { d.quad[k] = next; })}
+                />
               </div>
             ))}
           </div>
-          <div
+          <CaretEditable
+            as="div"
             className="text-[1.05rem] outline-none first-letter:font-[family-name:var(--font-cinzel)] first-letter:text-5xl first-letter:float-left first-letter:pr-2 first-letter:text-[var(--gold)]"
-            contentEditable={isOwner}
-            suppressContentEditableWarning
-            dangerouslySetInnerHTML={{ __html: state.backstoryHTML }}
-            onInput={(e) => patch((d) => { d.backstoryHTML = e.currentTarget.innerHTML; })}
+            editable={isOwner}
+            ariaLabel="Backstory"
+            html
+            value={state.backstoryHTML}
+            onValue={(next) => patch((d) => { d.backstoryHTML = next; })}
           />
         </section>
       </main>
@@ -852,15 +1017,52 @@ function Vital({
 }) {
   return (
     <div className={`text-center flex flex-col justify-center ${table ? "min-h-[7.5rem] px-2 py-3" : "flex-1 min-w-[90px] py-4"} ${last ? "" : "border-r border-[var(--hairline)]"}`}>
-      <input
+      <CaretInput
         className={`font-[family-name:var(--font-mono)] text-center ghost-input w-full ${table ? "text-3xl" : "text-[1.6rem]"}`}
-        type="number"
+        type="text"
+        inputMode="numeric"
         disabled={disabled}
         aria-label={label}
         value={value}
-        onChange={(e) => onChange(Number(e.target.value) || 0)}
+        onValue={(raw) => onChange(Number(raw) || 0)}
       />
       <div className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]">{label}</div>
+    </div>
+  );
+}
+
+function SpellCombatRow({
+  spell,
+  castLabel,
+  onCast,
+  onHit,
+  onDmg,
+}: {
+  spell: SpellCard;
+  castLabel?: string;
+  onCast?: () => void;
+  onHit: () => void;
+  onDmg: () => void;
+}) {
+  return (
+    <div className="surface p-4 mb-3">
+      <div className="font-[family-name:var(--font-cinzel)]">{spell?.name || "Spell"}</div>
+      <div className="flex flex-wrap items-center gap-2 mt-2">
+        <span className="w-12 text-center font-[family-name:var(--font-mono)]">{spell?.bonus || "—"}</span>
+        <span className="w-20 text-center font-[family-name:var(--font-mono)]">{spell?.damage || "—"}</span>
+        <span className="flex-1 min-w-[7rem] text-sm text-[var(--ink-dim)]">{spell?.info || ""}</span>
+        <button type="button" className="btn btn-compact" onClick={onHit}>
+          Hit
+        </button>
+        <button type="button" className="btn btn-compact" onClick={onDmg}>
+          Dmg
+        </button>
+        {castLabel && onCast ? (
+          <button type="button" className="btn btn-compact" onClick={onCast}>
+            {castLabel}
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -894,9 +1096,9 @@ function AttackRow({
         onChange={(v) => onChange({ ...attack, name: v })}
       />
       <div className="flex flex-wrap items-center gap-2 mt-2">
-        <input className="w-12 text-center font-[family-name:var(--font-mono)] ghost-input" disabled={!isOwner} value={attack.bonus} onChange={(e) => onChange({ ...attack, bonus: e.target.value })} title="To-hit bonus" />
-        <input className="w-20 text-center font-[family-name:var(--font-mono)] ghost-input" disabled={!isOwner} value={attack.damage} onChange={(e) => onChange({ ...attack, damage: e.target.value })} title="Damage dice" />
-        <input className="flex-1 min-w-[7rem] ghost-input border-b border-dotted border-[var(--hairline)] text-sm text-[var(--ink-dim)]" disabled={!isOwner} placeholder="Range / properties" value={attack.range || ""} onChange={(e) => onChange({ ...attack, range: e.target.value })} />
+        <CaretInput className="w-12 text-center font-[family-name:var(--font-mono)] ghost-input" disabled={!isOwner} value={attack.bonus} onValue={(raw) => onChange({ ...attack, bonus: raw })} title="To-hit bonus" aria-label="Attack bonus" />
+        <CaretInput className="w-20 text-center font-[family-name:var(--font-mono)] ghost-input" disabled={!isOwner} value={attack.damage} onValue={(raw) => onChange({ ...attack, damage: raw })} title="Damage dice" aria-label="Attack damage" />
+        <CaretInput className="flex-1 min-w-[7rem] ghost-input border-b border-dotted border-[var(--hairline)] text-sm text-[var(--ink-dim)]" disabled={!isOwner} placeholder="Range / properties" value={attack.range || ""} onValue={(raw) => onChange({ ...attack, range: raw })} aria-label="Attack range" />
         <button type="button" className="btn btn-compact" onClick={onHit}>
           Hit
         </button>
@@ -913,45 +1115,584 @@ function SpellGrid({
   isOwner,
   onChange,
   onRemove,
+  onHit,
+  onDmg,
+  onCast,
+  onRestoreFree,
 }: {
   items: SpellCard[];
   isOwner: boolean;
   onChange: (i: number, field: keyof SpellCard, value: string) => void;
   onRemove: (i: number) => void;
+  onHit: (i: number) => void;
+  onDmg: (i: number) => void;
+  onCast?: (i: number) => void;
+  onRestoreFree?: (i: number) => void;
 }) {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-3 mb-3">
-      {items.map((s, i) => (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3 mb-3">
+      {(Array.isArray(items) ? items : []).map((s, i) => (
         <div key={i} className="surface p-3 relative">
           {isOwner ? (
             <button type="button" className="absolute top-1 right-2" onClick={() => onRemove(i)}>
               ×
             </button>
           ) : null}
-          <input
+          <CaretInput
             className="font-[family-name:var(--font-cinzel)] ghost-input w-[calc(100%-1.5rem)]"
             disabled={!isOwner}
             aria-label="Spell name"
             value={s?.name ?? ""}
-            onChange={(e) => onChange(i, "name", e.target.value)}
+            onValue={(raw) => onChange(i, "name", raw)}
           />
-          <input
+          <CaretInput
             className="font-[family-name:var(--font-mono)] text-[0.66rem] uppercase text-[var(--veil)] ghost-input w-full"
             disabled={!isOwner}
             aria-label="Spell source"
             value={s?.tag ?? ""}
-            onChange={(e) => onChange(i, "tag", e.target.value)}
+            onValue={(raw) => onChange(i, "tag", raw)}
           />
-          <input
+          <CaretInput
             className="text-sm text-[var(--ink-dim)] mt-1 ghost-input w-full"
             disabled={!isOwner}
             aria-label="Spell notes"
             placeholder="Cast time · range · duration"
             value={s?.info ?? ""}
-            onChange={(e) => onChange(i, "info", e.target.value)}
+            onValue={(raw) => onChange(i, "info", raw)}
           />
+          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+            <CaretInput
+              className="w-10 text-center font-[family-name:var(--font-mono)] ghost-input"
+              disabled={!isOwner}
+              type="text"
+              inputMode="numeric"
+              aria-label="Spell level"
+              title="Spell level. 0 is a cantrip and does not use a slot."
+              value={s?.level ?? 0}
+              onValue={(raw) => onChange(i, "level", raw)}
+            />
+            <CaretInput
+              className="w-12 text-center font-[family-name:var(--font-mono)] ghost-input"
+              disabled={!isOwner}
+              aria-label="Spell to-hit"
+              title="To-hit bonus"
+              value={s?.bonus ?? ""}
+              onValue={(raw) => onChange(i, "bonus", raw)}
+            />
+            <CaretInput
+              className="w-16 text-center font-[family-name:var(--font-mono)] ghost-input"
+              disabled={!isOwner}
+              aria-label="Spell damage"
+              title="Damage dice"
+              value={s?.damage ?? ""}
+              onValue={(raw) => onChange(i, "damage", raw)}
+            />
+            <button type="button" className="btn btn-compact" onClick={() => onHit(i)}>
+              Hit
+            </button>
+            <button type="button" className="btn btn-compact" onClick={() => onDmg(i)}>
+              Dmg
+            </button>
+            {(s?.level || 0) > 0 && onCast ? (
+              <button type="button" className="btn btn-compact" onClick={() => onCast(i)}>
+                {(s.free || 0) - (s.freeUsed || 0) > 0 ? "Free" : "Cast"}
+              </button>
+            ) : null}
+          </div>
+          {(s?.free || 0) > 0 && (s.freeUsed || 0) > 0 && onRestoreFree ? (
+            <button type="button" className="btn btn-compact mt-1" onClick={() => onRestoreFree(i)}>
+              Free again
+            </button>
+          ) : null}
         </div>
       ))}
     </div>
+  );
+}
+
+function writeEditable(el: HTMLElement, value: string, html: boolean) {
+  if (html) {
+    if (el.innerHTML !== (value || "")) el.innerHTML = value || "";
+  } else if ((el.textContent || "") !== (value || "")) {
+    el.textContent = value || "";
+  }
+}
+
+function CaretEditable({
+  as: Tag,
+  value,
+  html = false,
+  editable,
+  className,
+  ariaLabel,
+  onValue,
+}: {
+  as: "span" | "div" | "p";
+  value: string;
+  html?: boolean;
+  editable: boolean;
+  className?: string;
+  ariaLabel?: string;
+  onValue: (next: string) => void;
+}) {
+  const ref = useRef<HTMLElement | null>(null);
+  const focused = useRef(false);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || focused.current) return;
+    writeEditable(el, value, html);
+  }, [value, html]);
+
+  return createElement(Tag, {
+    ref: (node: HTMLElement | null) => {
+      ref.current = node;
+    },
+    className,
+    contentEditable: editable,
+    suppressContentEditableWarning: true,
+    role: "textbox",
+    "aria-label": ariaLabel,
+    onFocus: () => {
+      focused.current = true;
+    },
+    onBlur: () => {
+      focused.current = false;
+      const el = ref.current;
+      if (el) writeEditable(el, valueRef.current, html);
+    },
+    onInput: (event: FormEvent<HTMLElement>) => {
+      if (!editable) return;
+      const el = event.currentTarget;
+      onValue(html ? el.innerHTML : el.textContent || "");
+    },
+  });
+}
+
+function CaretInput({
+  value,
+  onValue,
+  onFocus,
+  onBlur,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "defaultValue" | "onChange"> & {
+  value: string | number;
+  onValue: (raw: string) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const focused = useRef(false);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const shown = value == null ? "" : String(value);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || focused.current) return;
+    if (el.value !== shown) el.value = shown;
+  }, [shown]);
+
+  return (
+    <input
+      {...rest}
+      ref={ref}
+      defaultValue={shown}
+      onFocus={(event) => {
+        focused.current = true;
+        onFocus?.(event);
+      }}
+      onBlur={(event) => {
+        focused.current = false;
+        const next = valueRef.current == null ? "" : String(valueRef.current);
+        if (event.currentTarget.value !== next) event.currentTarget.value = next;
+        onBlur?.(event);
+      }}
+      onChange={(event) => onValue(event.target.value)}
+    />
+  );
+}
+
+function LevelField({
+  level,
+  disabled,
+  onCommit,
+}: {
+  level: number | null;
+  disabled: boolean;
+  onCommit: (n: number) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const focused = useRef(false);
+  const levelRef = useRef(level);
+  levelRef.current = level;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || focused.current) return;
+    const next = level == null ? "" : String(level);
+    if (el.value !== next) el.value = next;
+  }, [level]);
+
+  function commitFrom(raw: string) {
+    const n = Math.floor(Number(raw));
+    if (!Number.isFinite(n) || n < 1) {
+      const el = ref.current;
+      if (el) el.value = levelRef.current == null ? "" : String(levelRef.current);
+      return;
+    }
+    onCommit(Math.min(20, n));
+  }
+
+  return (
+    <input
+      ref={ref}
+      className="w-12 text-center font-[family-name:var(--font-mono)] text-base normal-case tracking-normal text-[var(--ink)] ghost-input border-b border-dotted border-[var(--hairline)]"
+      type="text"
+      inputMode="numeric"
+      disabled={disabled}
+      aria-label="Level"
+      title="Editing the subtitle does not level you up."
+      defaultValue={level ?? ""}
+      onFocus={(event) => {
+        focused.current = true;
+        event.currentTarget.select();
+      }}
+      onBlur={(event) => {
+        focused.current = false;
+        commitFrom(event.target.value);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+      }}
+    />
+  );
+}
+
+function joinNames(cards: { name?: string }[]): string {
+  const names = cards.map((card) => (card.name || "").trim()).filter((name) => name.length > 0);
+  if (names.length === 0) return "none yet";
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function LevelGuide({
+  data,
+  from,
+  to,
+  chaAtOpen,
+  onPatch,
+  onClose,
+}: {
+  data: CharacterData;
+  from: number;
+  to: number;
+  chaAtOpen: number;
+  onPatch: (mutator: (draft: CharacterData) => void) => void;
+  onClose: () => void;
+}) {
+  const sheetClass = detectSheetClass(data);
+  const conScore = abilityScore(data.abilities, "CON");
+  const chaScore = abilityScore(data.abilities, "CHA");
+  const conMod = mod(conScore);
+  const averageHp = 4 + conMod;
+  const [asi, setAsi] = useState<null | "split" | string>(null);
+  const [plusTwo, setPlusTwo] = useState("CON");
+  const [hpDie, setHpDie] = useState<number | null>(null);
+  const [hpTaken, setHpTaken] = useState(false);
+  const asiLock = useRef(false);
+  const hpLock = useRef(false);
+  const [cantripName, setCantripName] = useState("");
+  const [preparedName, setPreparedName] = useState("");
+  const [cantripHint, setCantripHint] = useState("");
+  const [preparedHint, setPreparedHint] = useState("");
+  const sorcerer = sheetClass === "sorcerer";
+  const levelFour = sorcerer && to === 4;
+  const knownCantrips = sorcererCantrips(data.cantrips || []);
+  const knownPrepared = sorcererPrepared(data.prepared || []);
+  const cantripsShort = Math.max(0, 5 - knownCantrips.length);
+  const slots = Array.isArray(data.slots) ? data.slots : [];
+  const prof = Number(data.vitals.prof) || 0;
+  const levelPlan = levelFour
+    ? advanceSorcererFrom3To4({
+        proficiency: prof,
+        abilities: data.abilities,
+        slots,
+      })
+    : null;
+  const slotsReady = levelPlan
+    ? levelPlan.slots.every((target) => (slots.find((tier) => tier.level === target.level)?.total ?? 0) >= target.total)
+    : false;
+  const sorceryTarget = levelPlan ? levelPlan.sorceryPoints : to;
+  const chaGain = chaScore - chaAtOpen;
+  const attack = prof + mod(chaScore);
+  const dc = 8 + prof + mod(chaScore);
+  const milestones = [
+    `Level 5: ${["proficiency +3", "cantrip damage increases", "3rd-level slots", hasElvenLineage(data) ? "High Elf Misty Step" : ""].filter(Boolean).join(", ")}`,
+    isShadowSorcerer(data) ? "Level 6: the next Shadow feature" : "",
+  ]
+    .filter(Boolean)
+    .join(". ");
+
+  function addHp(gain: number) {
+    if (hpLock.current) return;
+    hpLock.current = true;
+    setHpTaken(true);
+    onPatch((draft) => {
+      draft.vitals.hpMax += gain;
+      draft.vitals.hpCur += gain;
+    });
+  }
+
+  return (
+    <section className="level-gain mx-auto mt-4 max-w-[640px] p-4 text-left text-sm" aria-label="What you gain">
+      <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-base mb-1">What you gain at level {to}</h2>
+      <p className="m-0 text-[var(--ink-dim)]">From level {from}. Nothing else on the sheet changes until you accept it.</p>
+      {sheetClass === "unknown" ? (
+        <p className="mt-3 mb-0">
+          Level {to} is saved. This sheet does not name a class, so nothing else was changed. Add one hit die plus the modifier that class uses. Proficiency bonus increases at levels 5, 9, 13, and 17. Check the class table.
+        </p>
+      ) : null}
+      {sorcerer && !levelFour ? (
+        <p className="mt-3 mb-0">
+          Level {to} is saved. A sorcerer&apos;s hit die is a d6. Proficiency bonus increases at levels 5, 9, 13, and 17. Sorcery points equal your level. Check the sorcerer table for cantrips, prepared spells, and slots.
+        </p>
+      ) : null}
+      {levelFour ? (
+        <div className="mt-3 flex flex-col gap-3">
+          <div>
+            <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Ability Score Improvement</div>
+            <p className="m-0 mt-1">+2 to one score, or +1 to two scores. No new metamagic or subclass feature.</p>
+            {asi ? (
+              <p className="m-0 mt-1">Ability increase accepted.</p>
+            ) : (
+              <>
+                <p className="m-0 mt-1">
+                  Suggested: +1 CON ({conScore} to {conScore + 1}, mod {fmtMod(mod(conScore + 1))}) and +1 CHA ({chaScore} to {chaScore + 1}, mod {fmtMod(mod(chaScore + 1))}).
+                </p>
+                <button
+                  type="button"
+                  className="btn mt-2"
+                  onClick={() => {
+                    if (asiLock.current) return;
+                    asiLock.current = true;
+                    setAsi("split");
+                    onPatch((draft) => {
+                      ["CON", "CHA"].forEach((key) => {
+                        const ability = draft.abilities.find((row) => row.key === key);
+                        if (ability) ability.score += 1;
+                      });
+                    });
+                  }}
+                >
+                  Accept +1 CON and +1 CHA
+                </button>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span>Or +2</span>
+                  <select className="bg-[var(--bg-raised)] border border-[var(--hairline)] text-xs px-2 py-1" value={plusTwo} onChange={(event) => setPlusTwo(event.target.value)} aria-label="Ability for a +2 increase">
+                    {data.abilities.map((ability) => (
+                      <option key={ability.key} value={ability.key}>
+                        {ability.key} ({ability.score} to {ability.score + 2})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      if (asiLock.current) return;
+                      asiLock.current = true;
+                      setAsi(plusTwo);
+                      onPatch((draft) => {
+                        const ability = draft.abilities.find((row) => row.key === plusTwo);
+                        if (ability) ability.score += 2;
+                      });
+                    }}
+                  >
+                    Accept +2
+                  </button>
+                </div>
+              </>
+            )}
+            {chaGain > 0 ? (
+              <p className="m-0 mt-2">
+                Spell attack {fmtMod(attack)}, save DC {dc} ({dc + 1} during Innate Sorcery).
+              </p>
+            ) : null}
+          </div>
+          <p className="m-0">Proficiency stays +{levelPlan ? levelPlan.proficiency : prof} until level 5.</p>
+          <p className="m-0">
+            <span className="underline decoration-dotted cursor-help" title={`${milestones}.`}>
+              Next milestones
+            </span>
+          </p>
+        </div>
+      ) : null}
+      {sorcerer ? (
+        <div className="mt-3">
+          <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Hit points</div>
+          <p className="m-0 mt-1">One sorcerer hit die, d6 + CON mod. Average is 4 + CON mod ({fmtMod(conMod)}) = {averageHp}. A roll happens only if you ask for one.</p>
+          {hpTaken ? (
+            <p className="m-0 mt-1">Hit points added.</p>
+          ) : (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className="btn" onClick={() => addHp(averageHp)}>
+                Take average ({averageHp})
+              </button>
+              <button type="button" className="btn" onClick={() => setHpDie(rollDie(6))}>
+                Roll d6
+              </button>
+              {hpDie != null ? (
+                <button type="button" className="btn" onClick={() => addHp(hpDie + conMod)}>
+                  Add {hpDie} + CON mod = {hpDie + conMod}
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
+      ) : null}
+      {sorcerer ? (
+        <div className="mt-3">
+          <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Sorcery points</div>
+          <p className="m-0 mt-1">Sorcery points become equal to your level ({sorceryTarget}).</p>
+          {data.vitals.sorceryPoints === sorceryTarget ? (
+            <p className="m-0 mt-1">Sorcery points are {sorceryTarget}.</p>
+          ) : (
+            <button type="button" className="btn mt-2" onClick={() => onPatch((draft) => {
+              const plan = levelPlan
+                ? advanceSorcererFrom3To4({
+                    proficiency: Number(draft.vitals.prof) || 0,
+                    abilities: draft.abilities,
+                    slots: Array.isArray(draft.slots) ? draft.slots : [],
+                  })
+                : null;
+              draft.vitals.sorceryPoints = plan ? plan.sorceryPoints : to;
+            })}>
+              Set sorcery points to {sorceryTarget}
+            </button>
+          )}
+        </div>
+      ) : null}
+      {levelFour ? (
+        <>
+          <div className="mt-3">
+            <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Cantrips</div>
+            <p className="m-0 mt-1">
+              5 sorcerer cantrips at level 4. You have {knownCantrips.length}: {joinNames(knownCantrips)}. Mage Hand, Toll the Dead, and Prestidigitation do not count.
+              {cantripsShort > 0 ? ` Add ${cantripsShort} more.` : " That count is already met."}
+            </p>
+            {cantripsShort > 0 ? (
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <label className="flex min-w-[12rem] flex-1 flex-col gap-1 text-left">
+                  <span className="text-xs text-[var(--ink-dim)]">Cantrip name</span>
+                  <input
+                    type="text"
+                    className="spell-name"
+                    aria-label="New sorcerer cantrip"
+                    placeholder="Type a cantrip"
+                    value={cantripName}
+                    autoComplete="off"
+                    onChange={(event) => {
+                      setCantripName(event.target.value);
+                      if (cantripHint) setCantripHint("");
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn shrink-0"
+                  onClick={() => {
+                    const card = levelUpCantrip(cantripName, data);
+                    if (!card) {
+                      setCantripHint("Type a cantrip name first.");
+                      return;
+                    }
+                    onPatch((draft) => {
+                      draft.cantrips = Array.isArray(draft.cantrips) ? draft.cantrips : [];
+                      draft.cantrips.push({ ...card });
+                    });
+                    setCantripName("");
+                    setCantripHint("");
+                  }}
+                >
+                  Add cantrip
+                </button>
+                {cantripHint ? <p className="m-0 w-full text-xs text-[var(--gold)]">{cantripHint}</p> : null}
+              </div>
+            ) : null}
+          </div>
+          <div className="mt-3">
+            <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Prepared spells</div>
+            <p className="m-0 mt-1">
+              6 at level 3, {levelPlan ? levelPlan.preparedCount : 7} at level 4. Counting now: {joinNames(knownPrepared)}. Shield, Detect Magic, and Darkness do not count. The new room is open.
+            </p>
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <label className="flex min-w-[12rem] flex-1 flex-col gap-1 text-left">
+                <span className="text-xs text-[var(--ink-dim)]">Prepared spell name</span>
+                <input
+                  type="text"
+                  className="spell-name"
+                  aria-label="Prepared spell you choose"
+                  placeholder="Type a spell"
+                  value={preparedName}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    setPreparedName(event.target.value);
+                    if (preparedHint) setPreparedHint("");
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn shrink-0"
+                onClick={() => {
+                  const card = levelUpPreparedSpell(preparedName, data);
+                  if (!card) {
+                    setPreparedHint("Type a spell name first.");
+                    return;
+                  }
+                  onPatch((draft) => {
+                    draft.prepared = Array.isArray(draft.prepared) ? draft.prepared : [];
+                    draft.prepared.push({ ...card });
+                  });
+                  setPreparedName("");
+                  setPreparedHint("");
+                }}
+              >
+                Add prepared spell
+              </button>
+              {preparedHint ? <p className="m-0 w-full text-xs text-[var(--gold)]">{preparedHint}</p> : null}
+            </div>
+          </div>
+          <div className="mt-3">
+            <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Spell slots</div>
+            <p className="m-0 mt-1">Level 4 has four 1st-level slots and three 2nd-level slots. Used pips stay.</p>
+            {slotsReady ? (
+              <p className="m-0 mt-1">Totals already include at least four 1st and three 2nd.</p>
+            ) : (
+              <button
+                type="button"
+                className="btn mt-2"
+                onClick={() =>
+                  onPatch((draft) => {
+                    const plan = advanceSorcererFrom3To4({
+                      proficiency: Number(draft.vitals.prof) || 0,
+                      abilities: draft.abilities,
+                      slots: Array.isArray(draft.slots) ? draft.slots : normalizeSlots(draft.slots),
+                    });
+                    draft.slots = plan.slots;
+                  })
+                }
+              >
+                Raise slot totals
+              </button>
+            )}
+          </div>
+        </>
+      ) : null}
+      <button type="button" className="btn mt-4" onClick={onClose}>
+        Close
+      </button>
+    </section>
   );
 }

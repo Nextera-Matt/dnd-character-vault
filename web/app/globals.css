@@ -188,6 +188,41 @@ button {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent);
 }
 
+/* Level-up choices sit in their own layer. Blur inside an overflow clip was swallowing clicks. */
+.level-gain {
+  position: relative;
+  z-index: 30;
+  pointer-events: auto;
+  background: var(--bg-raised);
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.level-gain input,
+.level-gain button,
+.level-gain select {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+}
+
+.level-gain .spell-name {
+  width: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--gold-dim);
+  padding: 0.45rem 0.65rem;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.level-gain .spell-name:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+
 .theme-switch {
   font-family: var(--font-cinzel), serif;
   font-size: 0.68rem;

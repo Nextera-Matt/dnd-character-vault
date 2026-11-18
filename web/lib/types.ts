@@ -20,6 +20,11 @@ export type SpellCard = {
   name: string;
   tag: string;
   info?: string;
+  bonus?: string;
+  damage?: string;
+  level?: number;
+  free?: number;
+  freeUsed?: number;
 };
 
 export type Attack = {
@@ -38,6 +43,7 @@ export type SlotTier = {
 export type CharacterData = {
   charName: string;
   subtitle: string;
+  level?: number;
   vitals: {
     ac: number;
     hpCur: number;
@@ -48,6 +54,8 @@ export type CharacterData = {
     gold: number;
     initOverride?: boolean;
     conditions?: string;
+    level?: number;
+    sorceryPoints?: number;
   };
   abilities: Ability[];
   skills: Skill[];
