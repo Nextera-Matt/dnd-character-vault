@@ -6,74 +6,78 @@
   --font-mono: var(--font-mono), ui-monospace, monospace;
 }
 
+/* Ember Veil — ash, bone, and a dying fire. */
 :root {
-  --bg: #120c0a;
-  --bg-raised: #241610;
-  --ink: #f4ead8;
-  --ink-dim: #c4ad92;
-  --gold: #e4b15c;
-  --gold-dim: #a06a30;
+  --bg: #0d0908;
+  --bg-raised: #1e130e;
+  --ink: #efe3cc;
+  --ink-dim: #bfa582;
+  --gold: #e8a84c;
+  --gold-dim: #9a6528;
   --veil: #6e2c28;
-  --glow-a: rgba(226, 140, 50, 0.36);
-  --glow-b: rgba(120, 36, 32, 0.46);
-  --glow-c: rgba(70, 22, 18, 0.24);
-  --hairline: #5a3828;
+  --glow-a: rgba(232, 140, 50, 0.32);
+  --glow-b: rgba(140, 40, 30, 0.42);
+  --glow-c: rgba(50, 18, 12, 0.35);
+  --hairline: #4a2c1e;
   --ok: #8aaa62;
   --danger: #c4543c;
-  --surface: rgba(36, 22, 16, 0.9);
+  --surface: rgba(30, 19, 14, 0.92);
 }
 
+/* Scriptorium — aged vellum, iron-gall ink, vermilion, gold leaf. */
 :root[data-theme="scriptorium"],
 :root[data-theme="candlehall"] {
-  --bg: #cbb892;
-  --bg-raised: #f6edd6;
-  --ink: #24180f;
-  --ink-dim: #5e4634;
+  --bg: #b7a078;
+  --bg-raised: #f3e8cf;
+  --ink: #2a1c10;
+  --ink-dim: #6b4e30;
   --gold: #9c2a24;
-  --gold-dim: #6e1c18;
-  --veil: #c6a15a;
-  --glow-a: rgba(255, 236, 200, 0.55);
-  --glow-b: rgba(156, 42, 36, 0.14);
-  --glow-c: rgba(198, 161, 90, 0.22);
-  --hairline: #8a6844;
+  --gold-dim: #7a4a1e;
+  --veil: #b98a2f;
+  --glow-a: rgba(255, 240, 205, 0.5);
+  --glow-b: rgba(156, 42, 36, 0.12);
+  --glow-c: rgba(150, 105, 45, 0.25);
+  --hairline: #96703a;
   --ok: #2f5c2c;
   --danger: #9c2a24;
-  --surface: rgba(246, 237, 214, 0.96);
+  --surface: rgba(243, 232, 207, 0.96);
 }
 
+/* Moonwell — deep night water, pale silver, cold mist. No gold. */
 :root[data-theme="moonwell"],
 :root[data-theme="seaglass"] {
-  --bg: #070b12;
-  --bg-raised: #121820;
-  --ink: #e6eaf0;
-  --ink-dim: #9aa6b4;
-  --gold: #d7dee8;
-  --gold-dim: #8e9bab;
-  --veil: #2a3544;
-  --glow-a: rgba(214, 222, 232, 0.18);
-  --glow-b: rgba(36, 52, 78, 0.4);
-  --glow-c: rgba(10, 16, 28, 0.35);
-  --hairline: #3a4656;
-  --ok: #9bb8a4;
+  --bg: #060a14;
+  --bg-raised: #101827;
+  --ink: #e8eef7;
+  --ink-dim: #93a3b8;
+  --gold: #d7e3f0;
+  --gold-dim: #7f93a8;
+  --veil: #22344d;
+  --glow-a: rgba(190, 210, 235, 0.2);
+  --glow-b: rgba(35, 60, 95, 0.35);
+  --glow-c: rgba(4, 8, 16, 0.5);
+  --hairline: #33465e;
+  --ok: #8eae9c;
   --danger: #c47a78;
-  --surface: rgba(14, 20, 30, 0.92);
+  --surface: rgba(13, 20, 33, 0.93);
 }
 
+/* War Table — stained oak, worn brass, campaign ink. */
 :root[data-theme="wartable"] {
-  --bg: #1a120c;
-  --bg-raised: #2c1e14;
-  --ink: #f3e6d2;
-  --ink-dim: #c2ad94;
-  --gold: #c9a36a;
-  --gold-dim: #8d6840;
+  --bg: #17100a;
+  --bg-raised: #2a1d11;
+  --ink: #f0e2c4;
+  --ink-dim: #bfa87e;
+  --gold: #d2a95c;
+  --gold-dim: #96703a;
   --veil: #5c382c;
-  --glow-a: rgba(180, 130, 70, 0.24);
-  --glow-b: rgba(70, 44, 24, 0.36);
-  --glow-c: rgba(40, 28, 16, 0.2);
-  --hairline: #6a4a32;
+  --glow-a: rgba(210, 169, 92, 0.22);
+  --glow-b: rgba(90, 55, 25, 0.35);
+  --glow-c: rgba(25, 15, 8, 0.4);
+  --hairline: #6b4a2a;
   --ok: #7d8a52;
   --danger: #b55240;
-  --surface: rgba(44, 30, 20, 0.92);
+  --surface: rgba(42, 29, 17, 0.93);
 }
 
 html,
@@ -182,6 +186,41 @@ button {
   backdrop-filter: blur(14px);
   border: 1px solid var(--hairline);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent);
+}
+
+/* Level-up choices sit in their own layer. Blur inside an overflow clip was swallowing clicks. */
+.level-gain {
+  position: relative;
+  z-index: 30;
+  pointer-events: auto;
+  background: var(--bg-raised);
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.level-gain input,
+.level-gain button,
+.level-gain select {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+}
+
+.level-gain .spell-name {
+  width: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--gold-dim);
+  padding: 0.45rem 0.65rem;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.level-gain .spell-name:focus {
+  outline: none;
+  border-color: var(--gold);
 }
 
 .theme-switch {
@@ -369,19 +408,50 @@ button {
   100% { transform: rotateX(360deg) rotateY(180deg); }
 }
 
-/* Weavefield: fixed R3F canvas behind content, above the CSS veil so the
-   page still reads when WebGL is unavailable. */
-.weavefield {
+/* Flat backdrop behind the page — texture and light only, no scene, no icons. */
+.room-mark {
   position: fixed;
   inset: 0;
   z-index: 1;
   pointer-events: none;
+  /* Ember Veil: ember bed along the bottom, sparse ash motes, dark corners. */
+  background:
+    radial-gradient(rgba(255, 190, 110, 0.5) 1px, transparent 1.6px) 12% 22% / 240px 240px no-repeat,
+    radial-gradient(rgba(255, 150, 70, 0.4) 1px, transparent 1.6px) 78% 30% / 300px 300px no-repeat,
+    radial-gradient(ellipse 62% 20% at 50% 102%, rgba(230, 110, 40, 0.4), rgba(140, 40, 25, 0.18) 55%, transparent 75%),
+    radial-gradient(ellipse 120% 90% at 50% 40%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
 }
 
-.weavefield canvas {
-  width: 100%;
-  height: 100%;
-  display: block;
+/* Scriptorium: an illuminated page — gilt frame, foxed edges, no ruled lines. */
+:root[data-theme="scriptorium"] .room-mark,
+:root[data-theme="candlehall"] .room-mark {
+  background:
+    linear-gradient(rgba(156, 42, 36, 0.5), rgba(156, 42, 36, 0.5)) 22px 22px / calc(100% - 44px) 1px no-repeat,
+    linear-gradient(rgba(156, 42, 36, 0.5), rgba(156, 42, 36, 0.5)) 22px calc(100% - 22px) / calc(100% - 44px) 1px no-repeat,
+    linear-gradient(rgba(156, 42, 36, 0.5), rgba(156, 42, 36, 0.5)) 22px 22px / 1px calc(100% - 44px) no-repeat,
+    linear-gradient(rgba(156, 42, 36, 0.5), rgba(156, 42, 36, 0.5)) calc(100% - 22px) 22px / 1px calc(100% - 44px) no-repeat,
+    radial-gradient(ellipse 90% 70% at 50% 45%, transparent 60%, rgba(110, 75, 30, 0.35) 100%);
+}
+
+/* Moonwell: faint stars, low mist, silver light from the top. */
+:root[data-theme="moonwell"] .room-mark,
+:root[data-theme="seaglass"] .room-mark {
+  background:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='480' height='340'><g fill='%23dfeaf5'><circle cx='30' cy='40' r='1' opacity='.8'/><circle cx='140' cy='90' r='.7' opacity='.45'/><circle cx='250' cy='30' r='.9' opacity='.6'/><circle cx='370' cy='110' r='.7' opacity='.5'/><circle cx='450' cy='50' r='1' opacity='.75'/><circle cx='90' cy='190' r='.7' opacity='.4'/><circle cx='200' cy='150' r='1' opacity='.65'/><circle cx='320' cy='210' r='.7' opacity='.4'/><circle cx='420' cy='180' r='.9' opacity='.55'/><circle cx='55' cy='290' r='.8' opacity='.5'/><circle cx='280' cy='300' r='.7' opacity='.35'/></g></svg>") 0 0 / 480px 340px repeat,
+    radial-gradient(ellipse 80% 16% at 50% 68%, rgba(170, 195, 220, 0.1), transparent 70%),
+    radial-gradient(ellipse 90% 14% at 50% 82%, rgba(150, 175, 205, 0.08), transparent 70%),
+    radial-gradient(ellipse 120% 90% at 50% 40%, transparent 55%, rgba(0, 0, 0, 0.6) 100%);
+}
+
+/* War Table: plank seams, a brass survey grid at the edges, worn corners. */
+:root[data-theme="wartable"] .room-mark {
+  background:
+    repeating-linear-gradient(to right, transparent 0 84px, rgba(210, 169, 92, 0.16) 84px 85px),
+    repeating-linear-gradient(to bottom, transparent 0 84px, rgba(210, 169, 92, 0.16) 84px 85px),
+    repeating-linear-gradient(to bottom, transparent 0 118px, rgba(0, 0, 0, 0.4) 118px 120px),
+    radial-gradient(ellipse 120% 90% at 50% 40%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 50%, #000 30%, transparent 78%);
+  mask-image: radial-gradient(ellipse 85% 75% at 50% 50%, #000 30%, transparent 78%);
 }
 
 /* Scroll progress: thin gold line under the top bar. */

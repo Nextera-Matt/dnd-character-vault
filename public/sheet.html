@@ -95,6 +95,9 @@
   .spell-card .s-info{ font-family:'EB Garamond', serif; font-size:0.82rem; color:var(--parchment-dim); margin-top:0.35rem; min-height:1.1em; }
   .spell-card .s-info:empty::before{ content: attr(data-placeholder); color:var(--hairline); font-style:italic; }
   .spell-card .rm{ position:absolute; top:4px; right:6px; }
+  .cast-btn, .free-again-btn{ background:none; border:1px solid var(--hairline); color:var(--parchment-dim); cursor:pointer; font-size:0.68rem; padding:2px 5px; }
+  .cast-btn:hover, .free-again-btn:hover{ border-color:var(--amber-dim); color:var(--amber); }
+  .free-again-btn{ display:block; margin-top:0.35rem; }
 
   .gear-list{ list-style:none; padding:0; margin:0 0 1rem; }
   .gear-list li{ padding:0.55rem 0; border-bottom:1px dotted var(--hairline); font-size:1rem; display:flex; align-items:center; gap:0.5rem; }
@@ -691,22 +694,146 @@ function ordinal(n){
   return n + (s[(v-20)%10] || s[v] || s[0]);
 }
 
+function wholeNumber(value){
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+}
+
+// Marks the lowest unused slot that can cast the spell. Exact level first, then the next higher slot.
+function spendSpellSlot(slots, spellLevel){
+  if(spellLevel <= 0 || !Array.isArray(slots)) return null;
+  const exact = slots.find(tier => tier.level === spellLevel && tier.used < tier.total);
+  const higher = slots.filter(tier => tier.level > spellLevel && tier.used < tier.total).sort((a,b)=>a.level-b.level)[0];
+  const tier = exact || higher;
+  if(!tier) return null;
+  tier.used += 1;
+  return { level: tier.level };
+}
+
+function showSheetStatus(text){
+  const el = $('saveStatus');
+  if(!el) return;
+  el.textContent = text;
+  el.classList.remove('saved');
+}
+
+function castPreparedSpell(i){
+  const spell = state.prepared[i];
+  if(!spell) return;
+  const spellLevel = wholeNumber(spell.level);
+  spell.level = spellLevel;
+  if(spellLevel <= 0) return;
+  const free = wholeNumber(spell.free);
+  const freeUsed = Math.min(wholeNumber(spell.freeUsed), free);
+  spell.free = free;
+  spell.freeUsed = freeUsed;
+  if(free - freeUsed > 0){
+    spell.freeUsed = freeUsed + 1;
+    renderSlots();
+    renderSpellGrid('preparedGrid', state.prepared);
+    saveState();
+    return;
+  }
+  const spent = spendSpellSlot(state.slots, spellLevel);
+  if(!spent){
+    showSheetStatus('no slot for ' + (spell.name || 'spell'));
+    return;
+  }
+  renderSlots();
+  renderSpellGrid('preparedGrid', state.prepared);
+  saveState();
+}
+
+function escText(s){
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
 function renderSpellGrid(elId, arr){
   const grid = $(elId);
   grid.innerHTML = '';
+  if(!Array.isArray(arr)) return;
   arr.forEach((s,i)=>{
+    if(!s || typeof s !== 'object') return;
+    s.name = s.name || '';
+    s.tag = s.tag || '';
+    s.info = s.info || '';
+    s.bonus = s.bonus || '';
+    s.damage = s.damage || '';
+    s.level = wholeNumber(s.level);
+    const isPrepared = elId === 'preparedGrid';
+    if(isPrepared){
+      s.free = wholeNumber(s.free);
+      s.freeUsed = Math.min(wholeNumber(s.freeUsed), s.free);
+    }
+    const showCast = isPrepared && s.level > 0;
+    const castLabel = isPrepared && (s.free - s.freeUsed) > 0 ? 'Free' : 'Cast';
+    const showFreeAgain = isPrepared && s.free > 0 && s.freeUsed > 0;
     const div = document.createElement('div');
     div.className = 'spell-card';
     div.innerHTML = `
       <button class="rm" data-i="${i}">×</button>
-      <div class="s-name" contenteditable="true" data-i="${i}" data-field="name">${s.name}</div>
-      <div class="s-tag" contenteditable="true" data-i="${i}" data-field="tag">${s.tag}</div>
-      <div class="s-info" contenteditable="true" data-i="${i}" data-field="info" data-placeholder="Cast time · range · duration">${s.info || ''}</div>
+      <div class="s-name" contenteditable="true" data-i="${i}" data-field="name">${escText(s.name)}</div>
+      <div class="s-tag" contenteditable="true" data-i="${i}" data-field="tag">${escText(s.tag)}</div>
+      <div class="s-info" contenteditable="true" data-i="${i}" data-field="info" data-placeholder="Cast time · range · duration">${escText(s.info)}</div>
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.35rem; margin-top:0.45rem;">
+        <input class="mono" type="number" min="0" value="${s.level}" data-i="${i}" data-field="level" style="width:2.4rem; text-align:center;" title="Spell level. 0 is a cantrip and does not use a slot." aria-label="Spell level">
+        <input class="mono" type="text" value="${escAttr(s.bonus)}" data-i="${i}" data-field="bonus" style="width:3rem; text-align:center;" title="To-hit bonus" aria-label="Spell to-hit">
+        <input class="mono" type="text" value="${escAttr(s.damage)}" data-i="${i}" data-field="damage" style="width:4.5rem; text-align:center;" title="Damage dice" aria-label="Spell damage">
+        <button class="roll-btn" data-i="${i}" data-kind="hit" title="Roll to hit">Hit</button>
+        <button class="roll-btn" data-i="${i}" data-kind="dmg" title="Roll damage">Dmg</button>
+        ${isPrepared ? `<button class="cast-btn" data-i="${i}" style="display:${showCast ? 'inline-block' : 'none'};">${castLabel}</button>` : ''}
+      </div>
+      ${showFreeAgain ? `<button class="free-again-btn" data-i="${i}">Free again</button>` : ''}
     `;
     grid.appendChild(div);
   });
   grid.querySelectorAll('[contenteditable]').forEach(el=>{
-    el.addEventListener('input', e=>{ arr[+e.target.dataset.i][e.target.dataset.field] = e.target.textContent; saveState(); });
+    el.addEventListener('input', e=>{
+      const card = arr[+e.target.dataset.i];
+      if(!card) return;
+      card[e.target.dataset.field] = e.target.textContent;
+      saveState();
+    });
+  });
+  grid.querySelectorAll('input').forEach(inp=>{
+    inp.addEventListener('input', e=>{
+      const card = arr[+e.target.dataset.i];
+      if(!card) return;
+      if(e.target.dataset.field === 'level'){
+        card.level = Math.max(0, Math.floor(Number(e.target.value) || 0));
+        const castBtn = e.target.closest('.spell-card').querySelector('.cast-btn');
+        if(castBtn) castBtn.style.display = (elId === 'preparedGrid' && card.level > 0) ? 'inline-block' : 'none';
+      } else {
+        card[e.target.dataset.field] = e.target.value;
+      }
+      saveState();
+    });
+  });
+  grid.querySelectorAll('.roll-btn').forEach(btn=>{
+    btn.addEventListener('click', e=>{
+      const card = arr[+e.target.dataset.i];
+      if(!card) return;
+      if(e.target.dataset.kind === 'hit'){
+        rollWithModifier(parseModifier(card.bonus || '+0'), card.name + ' — to hit');
+      } else {
+        rollDamage(card.damage || '0', card.name + ' — damage');
+      }
+    });
+  });
+  grid.querySelectorAll('.cast-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      if(elId !== 'preparedGrid') return;
+      castPreparedSpell(+btn.dataset.i);
+    });
+  });
+  grid.querySelectorAll('.free-again-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const card = arr[+btn.dataset.i];
+      if(!card) return;
+      card.freeUsed = 0;
+      renderSpellGrid(elId, arr);
+      saveState();
+    });
   });
   grid.querySelectorAll('.rm').forEach(btn=>{ btn.addEventListener('click', e=>{ arr.splice(+e.target.dataset.i,1); renderSpellGrid(elId,arr); saveState(); }); });
 }
@@ -714,7 +841,13 @@ function renderSpellGrid(elId, arr){
 function renderAttacks(){
   const grid = $('attacksGrid');
   grid.innerHTML = '';
+  if(!Array.isArray(state.attacks)) state.attacks = [];
   state.attacks.forEach((a,i)=>{
+    if(!a || typeof a !== 'object') return;
+    a.name = a.name || '';
+    a.bonus = a.bonus || '';
+    a.damage = a.damage || '';
+    a.range = a.range || '';
     const div = document.createElement('div');
     div.className = 'spell-card';
     div.innerHTML = `
@@ -784,12 +917,20 @@ function rollDamage(expr, label){
   $('diceTray').classList.add('open');
 }
 
+function gearLabel(item){
+  if(typeof item === 'string') return item;
+  if(typeof item === 'number' || typeof item === 'boolean') return String(item);
+  if(item && typeof item === 'object' && typeof item.name === 'string') return item.name;
+  return '';
+}
+
 function renderGear(){
   const ul = $('gearList');
   ul.innerHTML = '';
+  if(!Array.isArray(state.gear)) state.gear = [];
   state.gear.forEach((item,i)=>{
     const li = document.createElement('li');
-    li.innerHTML = `<span class="name" contenteditable="true" data-i="${i}">${item}</span><button class="rm" data-i="${i}">×</button>`;
+    li.innerHTML = `<span class="name" contenteditable="true" data-i="${i}">${escText(gearLabel(item))}</span><button class="rm" data-i="${i}">×</button>`;
     ul.appendChild(li);
   });
   ul.querySelectorAll('[contenteditable]').forEach(el=>{ el.addEventListener('input', e=>{ state.gear[+e.target.dataset.i] = e.target.textContent; saveState(); }); });
@@ -896,10 +1037,10 @@ document.addEventListener('click', e=>{
   if(type==='skills'){ state.skills.push({name:'New Skill', val:'+0'}); renderSimpleList('skillsList', state.skills, true); }
   if(type==='languages'){ state.languages.push('New Language'); renderLangList(); }
   if(type==='traits'){ state.traits.push({title:'New Trait', body:''}); renderTraits(); }
-  if(type==='cantrips'){ state.cantrips.push({name:'New Cantrip', tag:'Custom'}); renderSpellGrid('cantripGrid', state.cantrips); }
-  if(type==='prepared'){ state.prepared.push({name:'New Spell', tag:'Custom'}); renderSpellGrid('preparedGrid', state.prepared); }
-  if(type==='gear'){ state.gear.push('New Item'); renderGear(); }
-  if(type==='attacks'){ state.attacks.push({name:'New Attack', bonus:'+0', damage:'1d6', range:''}); renderAttacks(); }
+  if(type==='cantrips'){ if(!Array.isArray(state.cantrips)) state.cantrips = []; state.cantrips.push({name:'New Cantrip', tag:'Custom', info:'', bonus:'+0', damage:'', level:0, free:0, freeUsed:0}); renderSpellGrid('cantripGrid', state.cantrips); }
+  if(type==='prepared'){ if(!Array.isArray(state.prepared)) state.prepared = []; state.prepared.push({name:'New Spell', tag:'Custom', info:'', bonus:'+0', damage:'', level:1, free:0, freeUsed:0}); renderSpellGrid('preparedGrid', state.prepared); }
+  if(type==='gear'){ if(!Array.isArray(state.gear)) state.gear = []; state.gear.push('New Item'); renderGear(); }
+  if(type==='attacks'){ if(!Array.isArray(state.attacks)) state.attacks = []; state.attacks.push({name:'New Attack', bonus:'+0', damage:'1d6', range:''}); renderAttacks(); }
   saveState();
 });
 </script>

@@ -19,11 +19,11 @@ export type WeavePalette = {
 
 /** Route moods: the camera's scroll journey, one stance per rite. */
 export const WEAVE_MOODS: Record<string, WeaveMood> = {
-  gate: { camZ: 12.2, camY: 1.15, rotY: 0, edge: 0.28, flow: 0.62, dim: 0.7 },
-  vault: { camZ: 13.2, camY: 1.45, rotY: 0.18, edge: 0.16, flow: 0.38, dim: 0.36 },
-  table: { camZ: 10.6, camY: 0.45, rotY: -0.12, edge: 0.34, flow: 0.85, dim: 0.48 },
-  rite: { camZ: 13.6, camY: 1.55, rotY: 0.08, edge: 0.14, flow: 0.32, dim: 0.28 },
-  lore: { camZ: 12.6, camY: 1.25, rotY: 0, edge: 0.2, flow: 0.42, dim: 0.4 },
+  gate: { camZ: 7.2, camY: 1.55, rotY: 0, edge: 0.28, flow: 0.62, dim: 1 },
+  vault: { camZ: 6.8, camY: 1.4, rotY: 0, edge: 0.3, flow: 0.5, dim: 1 },
+  table: { camZ: 6.4, camY: 1.25, rotY: 0, edge: 0.34, flow: 0.7, dim: 1 },
+  rite: { camZ: 8.2, camY: 1.7, rotY: 0, edge: 0.2, flow: 0.4, dim: 0.85 },
+  lore: { camZ: 7.4, camY: 1.5, rotY: 0, edge: 0.24, flow: 0.45, dim: 1 },
 };
 
 export function moodForPath(pathname: string): { key: string; mood: WeaveMood } {
@@ -50,9 +50,9 @@ export const WEAVE_PALETTES: Record<string, WeavePalette> = {
     presence: 0.55,
   },
   moonwell: {
-    die: "#d7dee8",
-    dieHot: "#f4f7fb",
-    ring: "#8e9bab",
+    die: "#f3efe2",
+    dieHot: "#f6f3ea",
+    ring: "#2c3c68",
     presence: 0.7,
   },
   wartable: {

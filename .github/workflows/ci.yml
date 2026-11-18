@@ -12,14 +12,14 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: "22"
 
       - name: Install test dependencies
         working-directory: tests/node_modules_cache
         run: npm install
 
       - name: Run test suite
-        run: node --test tests/api.test.js
+        run: npm test
 
       - name: Check server.js syntax
         run: node -c server.js
@@ -32,3 +32,39 @@ jobs:
 
       - name: Check session-live.js syntax
         run: node -c session-live.js
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install web dependencies
+        run: npm install --prefix web
+
+      - name: Build the static export
+        run: npm run build:web
+
+      - name: Trust the VPS host key
+        run: |
+          mkdir -p ~/.ssh
+          echo '[137.74.118.118]:2233 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILgttowDK17jTyKT11iNU09PNKptCn2WADy1AsWA+R32' >> ~/.ssh/known_hosts
+
+      - name: Install sshpass
+        run: sudo apt-get update && sudo apt-get install -y sshpass rsync
+
+      - name: Copy the static export and sheet page
+        env:
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export RSYNC_RSH="sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes"
+          sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "mkdir -p /opt/dnd-app/web/out /opt/dnd-app/public"
+          rsync -avz --delete web/out/ root@137.74.118.118:/opt/dnd-app/web/out/
+          rsync -avz public/sheet.html root@137.74.118.118:/opt/dnd-app/public/sheet.html
+          sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "chown -R rocky:rocky /opt/dnd-app/web/out /opt/dnd-app/public/sheet.html && systemctl restart dnd-app && systemctl is-active dnd-app"

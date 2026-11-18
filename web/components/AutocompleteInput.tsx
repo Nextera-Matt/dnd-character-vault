@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export function AutocompleteInput({
   value,
@@ -16,6 +16,8 @@ export function AutocompleteInput({
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(-1);
   const wrap = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const focused = useRef(false);
   const q = (value ?? "").trim().toLowerCase();
   const matches = (q ? options.filter((o) => o.toLowerCase().includes(q)) : options).slice(0, 8);
 
@@ -27,13 +29,37 @@ export function AutocompleteInput({
     return () => document.removeEventListener("mousedown", close);
   }, []);
 
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el || focused.current) return;
+    const next = value ?? "";
+    if (el.value !== next) el.value = next;
+  }, [value]);
+
+  function choose(next: string) {
+    const el = inputRef.current;
+    if (el) el.value = next;
+    onChange(next);
+    setOpen(false);
+  }
+
   return (
     <div ref={wrap} className="relative min-w-0 flex-1">
       <input
+        ref={inputRef}
         className={className || "ghost-input w-full"}
-        value={value ?? ""}
+        defaultValue={value ?? ""}
         autoComplete="off"
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          focused.current = true;
+          setOpen(true);
+        }}
+        onBlur={() => {
+          focused.current = false;
+          const el = inputRef.current;
+          const next = value ?? "";
+          if (el && el.value !== next) el.value = next;
+        }}
         onChange={(e) => {
           onChange(e.target.value);
           setOpen(true);
@@ -49,8 +75,7 @@ export function AutocompleteInput({
             setHi((v) => Math.max(v - 1, 0));
           } else if (e.key === "Enter" && hi >= 0) {
             e.preventDefault();
-            onChange(matches[hi]);
-            setOpen(false);
+            choose(matches[hi]);
           } else if (e.key === "Escape") setOpen(false);
         }}
       />
@@ -63,8 +88,7 @@ export function AutocompleteInput({
               className={`block w-full text-left px-3 py-2 text-sm ${i === hi ? "text-[var(--gold)] bg-[color-mix(in_srgb,var(--gold)_12%,transparent)]" : ""}`}
               onMouseDown={(e) => {
                 e.preventDefault();
-                onChange(m);
-                setOpen(false);
+                choose(m);
               }}
             >
               {m}

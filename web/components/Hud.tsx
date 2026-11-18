@@ -28,7 +28,7 @@ export function AttuneBoot() {
       { k: "$ vault --attune", v: "" },
       {
         k: "weave",
-        v: document.body.classList.contains("has-3d") ? "webgl" : "css fallback",
+        v: "painted",
       },
       {
         k: "motion",
@@ -38,7 +38,7 @@ export function AttuneBoot() {
     ];
     // The weave lands async; re-check at print time like the portfolio HUD.
     const start = window.setTimeout(() => {
-      rows[1].v = document.body.classList.contains("has-3d") ? "webgl" : "css fallback";
+      rows[1].v = "painted";
       rows.forEach((row, i) => {
         window.setTimeout(() => setLines((prev) => [...prev, row]), 120 * (i + 1));
       });
@@ -105,8 +105,7 @@ export function SessionHud() {
     }
     const tick = window.setInterval(() => {
       setUptime(formatUptime(performance.now() - start));
-      const has3d = document.body.classList.contains("has-3d");
-      setFlow(!has3d ? "flow: off" : reduced ? "flow: static" : "flow: live");
+      setFlow(reduced ? "flow: still" : "flow: quiet");
     }, 1000);
     const onRoll = (e: Event) => {
       const detail = (e as CustomEvent<RollImpulse>).detail;
