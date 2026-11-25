@@ -1,3 +1,10 @@
+/** Smallest grid the scene route will store. Also the stand-in when the field is empty or below this. */
+export const GRID_SQUARE_MIN = 10;
+/** Cap on squares along one side. The scene route stores `gridSize`; values above this are rejected. */
+export const GRID_SQUARE_MAX = 100;
+/** Product default for a new scene and for a payload that omits the grid. */
+export const GRID_SQUARE_DEFAULT = 70;
+
 export type SceneRecord = {
   id: number;
   name: string;
@@ -81,12 +88,46 @@ export function mediaUrl(value: string | null | undefined): string | null {
   return name ? `/api/media/${encodeURIComponent(name)}` : null;
 }
 
+/**
+ * Square count to send as `gridSize`.
+ * Empty or below the minimum becomes the smallest playable grid.
+ * A valid count, including the existing default of 70, is kept.
+ * Anything that is not a whole number in range is rejected.
+ */
+export function normalizeGridSize(value: unknown): number | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return GRID_SQUARE_MIN;
+    if (!/^-?\d+$/.test(trimmed)) return null;
+    return fitGridSize(Number(trimmed));
+  }
+  if (typeof value === "number" && Number.isInteger(value)) return fitGridSize(value);
+  return null;
+}
+
+function fitGridSize(count: number): number | null {
+  if (count < GRID_SQUARE_MIN) return GRID_SQUARE_MIN;
+  if (count > GRID_SQUARE_MAX) return null;
+  return count;
+}
+
+/** Grid actually stored on the scene. Missing data keeps the product default, not the empty-field floor. */
+export function readGridSize(raw: Record<string, unknown>): number {
+  const value = raw.gridSize ?? raw.grid_size;
+  if (typeof value === "number" && Number.isInteger(value) && value > 0) return value;
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    const count = Number(value.trim());
+    if (count > 0) return count;
+  }
+  return GRID_SQUARE_DEFAULT;
+}
+
 export function asScene(raw: Record<string, unknown>): SceneRecord {
   return {
     id: Number(raw.id),
     name: String(raw.name ?? "Scene"),
     active: Boolean(raw.active),
-    gridSize: Number(raw.gridSize ?? 70),
+    gridSize: readGridSize(raw),
     gridOffsetX: Number(raw.gridOffsetX ?? 0),
     gridOffsetY: Number(raw.gridOffsetY ?? 0),
     lighting: raw.lighting === "dark" ? "dark" : "day",

@@ -603,8 +603,8 @@ function registerTableRoutes(app, deps) {
       params.push(name);
     }
     if (hasOwn(body, 'gridSize')) {
-      const gridSize = boundedInt(body.gridSize, 10, 400);
-      if (gridSize === null) return res.status(400).json({ error: 'gridSize must be a whole number from 10 to 400.' });
+      const gridSize = boundedInt(body.gridSize, 10, 100);
+      if (gridSize === null) return res.status(400).json({ error: 'gridSize must be a whole number from 10 to 100.' });
       sets.push('grid_size = ?');
       params.push(gridSize);
     }

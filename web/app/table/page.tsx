@@ -9,6 +9,9 @@ import { ApiError, api } from "@/lib/api";
 import {
   asScene,
   asToken,
+  GRID_SQUARE_MAX,
+  GRID_SQUARE_MIN,
+  normalizeGridSize,
   type DrawingRecord,
   type FogRecord,
   type HandoutRecord,
@@ -33,6 +36,9 @@ const TOOLS: Array<{ id: ToolId; label: string; gm?: boolean }> = [
 ];
 
 type Camera = { x: number; y: number; scale: number };
+
+const MAP_SCALE_MIN = 0.2;
+const MAP_SCALE_MAX = 4;
 
 function SceneBar({
   scene,
@@ -82,7 +88,9 @@ function TableInner() {
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [status, setStatus] = useState("");
+  const [gridDraft, setGridDraft] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const mapRef = useRef<HTMLDivElement>(null);
   const camera = useRef<Camera>({ x: 40, y: 40, scale: 1 });
   const drag = useRef<{ id: number; dx: number; dy: number } | null>(null);
   const pan = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
@@ -546,6 +554,82 @@ function TableInner() {
   }
 
   useEffect(() => {
+    setGridDraft(scene ? String(scene.gridSize) : "");
+  }, [scene?.id, scene?.gridSize]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    // React registers onWheel as passive, so preventDefault there does not
+    // stop a pinch or ctrl/cmd+wheel from zooming the browser page.
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = (canvasRef.current ?? map).getBoundingClientRect();
+      const cam = camera.current;
+      const prev = cam.scale;
+      const factor = event.deltaY > 0 ? 0.9 : event.deltaY < 0 ? 1.1 : 1;
+      const next = Math.min(MAP_SCALE_MAX, Math.max(MAP_SCALE_MIN, prev * factor));
+      if (next === prev) return;
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
+      const worldX = (px - cam.x) / prev;
+      const worldY = (py - cam.y) / prev;
+      cam.scale = next;
+      cam.x = px - worldX * next;
+      cam.y = py - worldY * next;
+    };
+    const stopGesture = (event: Event) => {
+      event.preventDefault();
+    };
+    map.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    map.addEventListener("gesturestart", stopGesture, { passive: false, capture: true });
+    map.addEventListener("gesturechange", stopGesture, { passive: false, capture: true });
+    return () => {
+      map.removeEventListener("wheel", onWheel, { capture: true });
+      map.removeEventListener("gesturestart", stopGesture, { capture: true });
+      map.removeEventListener("gesturechange", stopGesture, { capture: true });
+    };
+  }, []);
+
+  async function saveGrid() {
+    if (!sessionId || !scene) return;
+    if (gridDraft.trim() === String(scene.gridSize)) {
+      setGridDraft(String(scene.gridSize));
+      return;
+    }
+    const normalized = normalizeGridSize(gridDraft);
+    if (normalized === null) {
+      setGridDraft(String(scene.gridSize));
+      setError(`Squares must be a whole number from ${GRID_SQUARE_MIN} to ${GRID_SQUARE_MAX}.`);
+      return;
+    }
+    try {
+      const result = await api<{ scene?: Record<string, unknown> }>(`/api/sessions/${sessionId}/scenes/${scene.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ gridSize: normalized }),
+      });
+      const returned = result?.scene ? asScene(result.scene) : null;
+      if (!returned || returned.gridSize !== normalized) {
+        const saved = returned?.gridSize ?? scene.gridSize;
+        if (returned) setScene(returned);
+        setGridDraft(String(saved));
+        setError("The server kept the previous square count. Copy the updated table API onto the server before a new grid can be saved.");
+        return;
+      }
+      setScene(returned);
+      setGridDraft(String(returned.gridSize));
+      setError("");
+    } catch (err: unknown) {
+      setGridDraft(String(scene.gridSize));
+      if (err instanceof ApiError && /nothing to update/i.test(err.message)) {
+        setError("The server did not store the square count. Copy the updated table API onto the server before a new grid can be saved.");
+        return;
+      }
+      setError(err instanceof ApiError ? err.message : "Could not save the square count.");
+    }
+  }
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
@@ -598,7 +682,7 @@ function TableInner() {
             </button>
           ) : null}
         </nav>
-        <div className="relative min-w-0 flex-1">
+        <div ref={mapRef} className="relative min-w-0 flex-1 touch-none">
           <canvas
             ref={canvasRef}
             className="h-full w-full touch-none"
@@ -608,11 +692,6 @@ function TableInner() {
             onDoubleClick={(event) => {
               const token = tokenAt(worldPoint(event));
               if (token?.characterId) window.open(`/sheet/?id=${token.characterId}`, "_blank", "noopener");
-            }}
-            onWheel={(event) => {
-              event.preventDefault();
-              const next = Math.min(4, Math.max(0.2, camera.current.scale * (event.deltaY > 0 ? 0.9 : 1.1)));
-              camera.current.scale = next;
             }}
           />
           {!scene ? (
@@ -654,13 +733,16 @@ function TableInner() {
                 <input
                   className="field-input"
                   type="number"
-                  defaultValue={scene.gridSize}
-                  key={scene.gridSize}
-                  onBlur={(event) => {
-                    void api(`/api/sessions/${sessionId}/scenes/${scene.id}`, {
-                      method: "PATCH",
-                      body: JSON.stringify({ gridSize: Number(event.target.value) }),
-                    }).then(() => load());
+                  min={GRID_SQUARE_MIN}
+                  max={GRID_SQUARE_MAX}
+                  step={1}
+                  value={gridDraft}
+                  onChange={(event) => setGridDraft(event.target.value)}
+                  onBlur={() => {
+                    void saveGrid();
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
                   }}
                 />
               </label>
