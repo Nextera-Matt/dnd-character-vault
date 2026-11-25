@@ -148,6 +148,19 @@ function createTestDb(path = ':memory:') {
       };
     },
     exec: (sql) => raw.exec(sql),
+    transaction(fn) {
+      return (...args) => {
+        raw.exec('BEGIN');
+        try {
+          const result = fn(...args);
+          raw.exec('COMMIT');
+          return result;
+        } catch (err) {
+          raw.exec('ROLLBACK');
+          throw err;
+        }
+      };
+    },
     close: () => raw.close(),
   };
 }

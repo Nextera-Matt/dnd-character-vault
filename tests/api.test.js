@@ -534,6 +534,89 @@ test('a non-owner cannot view or restore another player\'s version history', asy
   assert.equal(blockedRes.status, 404, 'a non-owner should not even be able to see that version history exists');
 });
 
+test('the pin owner or the session admin can remove a pin, and it stays gone without touching another session', async () => {
+  const admin = await signup('PinAdmin', 'pinadminpassword1');
+  const owner = await signup('PinOwner', 'pinownerpassword1');
+  const bystander = await signup('PinBystander', 'pinbystanderpass1');
+  const outsider = await signup('PinOutsider', 'pinoutsiderpass1');
+
+  const tableRes = await fetch(`${BASE}/api/sessions`, authed(admin.cookie, {
+    method: 'POST', body: JSON.stringify({ name: 'Pin Table' }),
+  }));
+  const { id: sessionId, inviteCode } = await tableRes.json();
+  const otherRes = await fetch(`${BASE}/api/sessions`, authed(outsider.cookie, {
+    method: 'POST', body: JSON.stringify({ name: 'Other Pin Table' }),
+  }));
+  const { id: otherSessionId } = await otherRes.json();
+
+  for (const player of [owner, bystander]) {
+    const joinRes = await fetch(`${BASE}/api/join-session`, authed(player.cookie, {
+      method: 'POST', body: JSON.stringify({ inviteCode }),
+    }));
+    assert.equal(joinRes.status, 200);
+  }
+
+  const sceneRes = await fetch(`${BASE}/api/sessions/${sessionId}/scenes`, authed(admin.cookie, {
+    method: 'POST', body: JSON.stringify({ name: 'Hall' }),
+  }));
+  const { scene } = await sceneRes.json();
+  assert.equal(sceneRes.status, 200);
+  const otherSceneRes = await fetch(`${BASE}/api/sessions/${otherSessionId}/scenes`, authed(outsider.cookie, {
+    method: 'POST', body: JSON.stringify({ name: 'Elsewhere' }),
+  }));
+  const { scene: otherScene } = await otherSceneRes.json();
+
+  const ownedRes = await fetch(`${BASE}/api/sessions/${sessionId}/tokens`, authed(owner.cookie, {
+    method: 'POST', body: JSON.stringify({ sceneId: scene.id, name: 'Owner pin', x: 12, y: 24 }),
+  }));
+  const { token: owned } = await ownedRes.json();
+  assert.equal(ownedRes.status, 200);
+  assert.equal(owned.ownerUserId, owner.body.user.id);
+
+  const adminPinRes = await fetch(`${BASE}/api/sessions/${sessionId}/tokens`, authed(admin.cookie, {
+    method: 'POST', body: JSON.stringify({ sceneId: scene.id, name: 'Admin pin', x: 40, y: 40 }),
+  }));
+  const { token: adminPin } = await adminPinRes.json();
+
+  const keptRes = await fetch(`${BASE}/api/sessions/${otherSessionId}/tokens`, authed(outsider.cookie, {
+    method: 'POST', body: JSON.stringify({ sceneId: otherScene.id, name: 'Keep me', x: 3, y: 3 }),
+  }));
+  const { token: kept } = await keptRes.json();
+  assert.equal(keptRes.status, 200);
+
+  const denied = await fetch(`${BASE}/api/sessions/${sessionId}/tokens/${owned.id}`, authed(bystander.cookie, {
+    method: 'DELETE',
+  }));
+  assert.equal(denied.status, 403);
+
+  const crossSession = await fetch(`${BASE}/api/sessions/${sessionId}/tokens/${kept.id}`, authed(admin.cookie, {
+    method: 'DELETE',
+  }));
+  assert.equal(crossSession.status, 404);
+
+  const stillThere = await fetch(`${BASE}/api/sessions/${sessionId}/table`, authed(bystander.cookie));
+  const stillBody = await stillThere.json();
+  assert.deepEqual(stillBody.tokens.map((token) => token.id).sort(), [owned.id, adminPin.id].sort());
+
+  const removed = await fetch(`${BASE}/api/sessions/${sessionId}/tokens/${owned.id}`, authed(owner.cookie, {
+    method: 'DELETE',
+  }));
+  assert.equal(removed.status, 200);
+
+  const adminRemoved = await fetch(`${BASE}/api/sessions/${sessionId}/tokens/${adminPin.id}`, authed(admin.cookie, {
+    method: 'DELETE',
+  }));
+  assert.equal(adminRemoved.status, 200);
+
+  const after = await fetch(`${BASE}/api/sessions/${sessionId}/table`, authed(admin.cookie));
+  const afterBody = await after.json();
+  assert.deepEqual(afterBody.tokens, []);
+
+  const otherTable = await fetch(`${BASE}/api/sessions/${otherSessionId}/table`, authed(outsider.cookie));
+  const otherBody = await otherTable.json();
+  assert.deepEqual(otherBody.tokens.map((token) => token.id), [kept.id]);
+});
+
 // ---------- Rate limiting ----------
 // MUST stay the last test in this file. All tests in this file share one
 // spawned server process, so the rate limiter's in-memory counter persists

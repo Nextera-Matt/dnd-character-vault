@@ -91,6 +91,7 @@ function TableInner() {
   const pings = useRef<Array<{ x: number; y: number; until: number }>>([]);
   const images = useRef(new Map<string, HTMLImageElement>());
   const space = useRef(false);
+  const removing = useRef(false);
   const adminRef = useRef(false);
   const meRef = useRef<MeUser | null>(null);
   meRef.current = me;
@@ -173,6 +174,7 @@ function TableInner() {
       const id = Number(message?.tokenId);
       if (!Number.isFinite(id)) return;
       setTokens((prev) => prev.filter((item) => item.id !== id));
+      setSelected((current) => (current === id ? null : current));
     });
     source.addEventListener("wall", (ev) => {
       const message = read(ev);
@@ -518,6 +520,19 @@ function TableInner() {
     });
   }
 
+  async function removeToken() {
+    if (!sessionId || selected == null || removing.current) return;
+    const id = selected;
+    removing.current = true;
+    try {
+      await api(`/api/sessions/${sessionId}/tokens/${id}`, { method: "DELETE" });
+      setTokens((prev) => prev.filter((item) => item.id !== id));
+      setSelected((current) => (current === id ? null : current));
+    } finally {
+      removing.current = false;
+    }
+  }
+
   async function addHandout() {
     if (!sessionId) return;
     const title = window.prompt("Handout title");
@@ -670,6 +685,19 @@ function TableInner() {
                 <a className="btn mt-2 inline-block" href={`/sheet/?id=${chosen.characterId}`} target="_blank" rel="noreferrer">
                   Open sheet
                 </a>
+              ) : null}
+              {isAdmin || chosen.ownerUserId === me?.id ? (
+                <button
+                  type="button"
+                  className="btn mt-2"
+                  onClick={() => {
+                    void removeToken().catch((err: unknown) =>
+                      setError(err instanceof ApiError ? err.message : "Could not remove that pin."),
+                    );
+                  }}
+                >
+                  Remove
+                </button>
               ) : null}
               <p className="text-[var(--ink-dim)]">{status}</p>
               {isAdmin ? (
