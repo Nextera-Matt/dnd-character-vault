@@ -118,11 +118,56 @@ const items = readAllMd(itemsDir)
   .filter(item => RARITY_WORDS.test(item.type + ' ' + item.rarity))
   .sort((a, b) => a.name.localeCompare(b.name));
 
-const outDir = path.join(__dirname, '..', 'public', 'data');
-fs.mkdirSync(outDir, { recursive: true });
-fs.writeFileSync(path.join(outDir, 'srd-spells.json'), JSON.stringify(spells));
-fs.writeFileSync(path.join(outDir, 'srd-items.json'), JSON.stringify(items));
+const { parseClasses } = require('./srd-extract');
+const extracted = parseClasses(srcRoot);
+const catalog = {
+  classes: extracted.classes,
+  feats: extracted.feats,
+  fightingStyles: extracted.fightingStyles,
+  weapons: extracted.weapons,
+};
 
-console.log(`Parsed ${spells.length} spells, ${items.length} magic items.`);
+const sorcerer = extracted.classes.find((entry) => entry.id === 'sorcerer');
+const at = (level) => sorcerer.levels.find((row) => row.level === level);
+const level3 = at(3);
+const level4 = at(4);
+const slot = (row, spellLevel) => (row.slots.find((tier) => tier.level === spellLevel) || {}).total || 0;
+if (!level3 || level3.cantrips !== 4 || level3.prepared !== 6 || slot(level3, 1) !== 4 || slot(level3, 2) !== 2) {
+  throw new Error('Sorcerer level 3 table did not match 4 cantrips, 6 prepared, slots 4 and 2.');
+}
+if (!level4 || level4.cantrips !== 5 || level4.prepared !== 7 || level4.proficiency !== 2 || slot(level4, 1) !== 4 || slot(level4, 2) !== 3 || level4.resources['Sorcery Points'] !== '4') {
+  throw new Error('Sorcerer level 4 table did not match 5 cantrips, 7 prepared, slots 4 and 3, proficiency 2, 4 sorcery points.');
+}
+const twinned = (sorcerer.choices.find((choice) => choice.id === 'metamagic').options || []).find((option) => option.name === 'Twinned Spell');
+if (!twinned || !/effective level by 1/i.test(twinned.detail)) {
+  throw new Error('Twinned Spell detail is not the 2024 effective-level rule.');
+}
+if (!extracted.equipment.some((entry) => entry.kind === 'weapon' && entry.name === 'Dagger')) {
+  throw new Error('Equipment is missing Dagger.');
+}
+if (!extracted.equipment.some((entry) => entry.kind === 'armor' && entry.name === 'Leather Armor')) {
+  throw new Error('Equipment is missing Leather Armor.');
+}
+
+const outDirs = [
+  path.join(__dirname, '..', 'public', 'data'),
+  path.join(__dirname, '..', 'web', 'public', 'data'),
+];
+for (const outDir of outDirs) {
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'srd-spells.json'), JSON.stringify(spells));
+  fs.writeFileSync(path.join(outDir, 'srd-items.json'), JSON.stringify(items));
+  fs.writeFileSync(path.join(outDir, 'srd-equipment.json'), JSON.stringify(extracted.equipment));
+  fs.writeFileSync(path.join(outDir, 'srd-classes.json'), JSON.stringify(catalog));
+}
+
+console.log(`Parsed ${spells.length} spells, ${items.length} magic items, ${extracted.equipment.length} equipment entries, ${extracted.classes.length} classes.`);
 console.log('Sample spell:', JSON.stringify(spells.find(s => s.name === 'Fireball'), null, 2));
 console.log('Sample item:', JSON.stringify(items.find(i => i.name === 'Bag of Holding'), null, 2));
+console.log('Sorcerer 4:', JSON.stringify({
+  cantrips: level4.cantrips,
+  prepared: level4.prepared,
+  slots: level4.slots,
+  proficiency: level4.proficiency,
+  sorceryPoints: level4.resources['Sorcery Points'],
+}));

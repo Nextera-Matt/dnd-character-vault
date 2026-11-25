@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { MotionPage } from "@/components/Motion";
 import { TopBar } from "@/components/TopBar";
-import type { SrdItem, SrdSpell } from "@/lib/types";
+import type { SrdEquipment, SrdGear, SrdItem, SrdSpell } from "@/lib/types";
 
 function formatMarkdownish(s: string): string {
   const d = document.createElement("div");
@@ -15,23 +15,29 @@ function formatMarkdownish(s: string): string {
     .replace(/\n/g, "<br>");
 }
 
+type Tab = "spells" | "items" | "weapons" | "armor" | "gear";
+
 export default function CompendiumPage() {
   const [spells, setSpells] = useState<SrdSpell[]>([]);
   const [items, setItems] = useState<SrdItem[]>([]);
-  const [tab, setTab] = useState<"spells" | "items">("spells");
+  const [equipment, setEquipment] = useState<SrdEquipment[]>([]);
+  const [tab, setTab] = useState<Tab>("spells");
   const [q, setQ] = useState("");
   const [level, setLevel] = useState("");
   const [cls, setCls] = useState("");
   const [rarity, setRarity] = useState("");
+  const [gearCategory, setGearCategory] = useState("");
   const [open, setOpen] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
       fetch("/data/srd-spells.json").then((r) => r.json() as Promise<SrdSpell[]>),
       fetch("/data/srd-items.json").then((r) => r.json() as Promise<SrdItem[]>),
-    ]).then(([s, i]) => {
+      fetch("/data/srd-equipment.json").then((r) => r.json() as Promise<SrdEquipment[]>),
+    ]).then(([s, i, e]) => {
       setSpells(s);
       setItems(i);
+      setEquipment(e);
     });
   }, []);
 
@@ -44,6 +50,11 @@ export default function CompendiumPage() {
     );
   }, [items]);
 
+  const gearCategories = useMemo(
+    () => [...new Set(equipment.filter((entry): entry is SrdGear => entry.kind === "gear").map((entry) => entry.category))].sort(),
+    [equipment],
+  );
+
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase();
     if (tab === "spells") {
@@ -54,24 +65,32 @@ export default function CompendiumPage() {
           (cls === "" || s.classes.includes(cls)),
       );
     }
-    return items.filter(
-      (i) => (!needle || i.name.toLowerCase().includes(needle)) && (rarity === "" || i.rarity === rarity),
-    );
-  }, [tab, spells, items, q, level, cls, rarity]);
+    if (tab === "items") {
+      return items.filter(
+        (i) => (!needle || i.name.toLowerCase().includes(needle)) && (rarity === "" || i.rarity === rarity),
+      );
+    }
+    return equipment.filter((entry) => {
+      if (tab === "weapons" && entry.kind !== "weapon") return false;
+      if (tab === "armor" && entry.kind !== "armor") return false;
+      if (tab === "gear" && entry.kind !== "gear") return false;
+      if (tab === "gear" && gearCategory && entry.kind === "gear" && entry.category !== gearCategory) return false;
+      return !needle || entry.name.toLowerCase().includes(needle);
+    });
+  }, [tab, spells, items, equipment, q, level, cls, rarity, gearCategory]);
 
   return (
     <MotionPage>
       <TopBar backHref="/vault/" backLabel="My Vault" />
       <main className="max-w-[820px] mx-auto px-6 py-8 pb-16">
         <h1 className="font-[family-name:var(--font-cinzel)] text-center text-[var(--gold)] text-3xl">Compendium</h1>
-        <p className="text-center text-[var(--ink-dim)] text-sm mb-6">Spells and magic items from the SRD 5.2.1</p>
-        <div className="flex gap-2 mb-4">
-          <button type="button" className={`btn flex-1 ${tab === "spells" ? "btn-primary" : ""}`} onClick={() => { setTab("spells"); setQ(""); setOpen(null); }}>
-            Spells
-          </button>
-          <button type="button" className={`btn flex-1 ${tab === "items" ? "btn-primary" : ""}`} onClick={() => { setTab("items"); setQ(""); setOpen(null); }}>
-            Magic Items
-          </button>
+        <p className="text-center text-[var(--ink-dim)] text-sm mb-6">Spells, magic items, weapons, armor, and gear from the SRD 5.2.1</p>
+        <div className="flex gap-2 mb-4 flex-wrap">
+          {(["spells", "items", "weapons", "armor", "gear"] as const).map((name) => (
+            <button key={name} type="button" className={`btn flex-1 ${tab === name ? "btn-primary" : ""}`} onClick={() => { setTab(name); setQ(""); setOpen(null); }}>
+              {name === "items" ? "Magic Items" : name[0].toUpperCase() + name.slice(1)}
+            </button>
+          ))}
         </div>
         <input
           className="w-full bg-[var(--bg-raised)] border border-[var(--hairline)] px-4 py-3 mb-3"
@@ -79,6 +98,16 @@ export default function CompendiumPage() {
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
+        {tab === "gear" ? (
+          <div className="flex gap-2 mb-4">
+            <select className="bg-[var(--bg-raised)] border border-[var(--hairline)] px-2 py-1 text-sm" value={gearCategory} onChange={(e) => setGearCategory(e.target.value)}>
+              <option value="">Any gear</option>
+              {gearCategories.map((category) => (
+                <option key={category} value={category}>{category}</option>
+              ))}
+            </select>
+          </div>
+        ) : null}
         {tab === "spells" ? (
           <div className="flex gap-2 flex-wrap mb-4">
             <select className="bg-[var(--bg-raised)] border border-[var(--hairline)] px-2 py-1 text-sm" value={level} onChange={(e) => setLevel(e.target.value)}>
@@ -98,7 +127,7 @@ export default function CompendiumPage() {
               ))}
             </select>
           </div>
-        ) : (
+        ) : tab === "items" ? (
           <div className="flex gap-2 mb-4">
             <select className="bg-[var(--bg-raised)] border border-[var(--hairline)] px-2 py-1 text-sm" value={rarity} onChange={(e) => setRarity(e.target.value)}>
               <option value="">Any rarity</option>
@@ -109,7 +138,7 @@ export default function CompendiumPage() {
               ))}
             </select>
           </div>
-        )}
+        ) : null}
         <p className="text-[var(--ink-dim)] text-sm mb-4">
           {list.length} result{list.length === 1 ? "" : "s"}
         </p>
@@ -137,7 +166,8 @@ export default function CompendiumPage() {
                 ) : null}
               </article>
             ))
-          : (list as SrdItem[]).map((it) => (
+          : tab === "items"
+          ? (list as SrdItem[]).map((it) => (
               <article key={it.name} className="surface mb-2">
                 <button type="button" className="w-full text-left px-4 py-3 flex justify-between" onClick={() => setOpen(open === it.name ? null : it.name)}>
                   <span className="font-[family-name:var(--font-cinzel)] text-[var(--gold)]">{it.name}</span>
@@ -153,6 +183,42 @@ export default function CompendiumPage() {
                       {it.requiresAttunement ? " (requires attunement)" : ""}
                     </p>
                     <div className="text-[0.92rem]" dangerouslySetInnerHTML={{ __html: formatMarkdownish(it.description) }} />
+                  </div>
+                ) : null}
+              </article>
+            ))
+          : (list as SrdEquipment[]).map((entry) => (
+              <article key={`${entry.kind}-${entry.name}`} className="surface mb-2">
+                <button type="button" className="w-full text-left px-4 py-3 flex justify-between gap-3" onClick={() => setOpen(open === entry.name ? null : entry.name)}>
+                  <span className="font-[family-name:var(--font-cinzel)] text-[var(--gold)]">{entry.name}</span>
+                  <span className="font-[family-name:var(--font-mono)] text-[0.68rem] uppercase text-[var(--veil)] text-right">
+                    {entry.kind === "weapon" ? `${entry.category} ${entry.range}` : entry.kind === "armor" ? entry.category : entry.category}
+                  </span>
+                </button>
+                {open === entry.name ? (
+                  <div className="px-4 pb-4 border-t border-dotted border-[var(--hairline)] pt-3">
+                    <p className="text-xs text-[var(--ink-dim)] mb-2">
+                      {entry.kind === "weapon" ? (
+                        <>
+                          <b className="text-[var(--gold-dim)]">Damage:</b> {entry.damage || "—"} · <b className="text-[var(--gold-dim)]">Properties:</b> {entry.properties || "—"}
+                          <br />
+                          <b className="text-[var(--gold-dim)]">Mastery:</b> {entry.mastery || "—"} · <b className="text-[var(--gold-dim)]">Cost:</b> {entry.cost || "—"} · <b className="text-[var(--gold-dim)]">Weight:</b> {entry.weight || "—"}
+                        </>
+                      ) : null}
+                      {entry.kind === "armor" ? (
+                        <>
+                          <b className="text-[var(--gold-dim)]">AC:</b> {entry.ac || "—"} · <b className="text-[var(--gold-dim)]">Strength:</b> {entry.strength || "—"} · <b className="text-[var(--gold-dim)]">Stealth:</b> {entry.stealth || "—"}
+                          <br />
+                          <b className="text-[var(--gold-dim)]">Cost:</b> {entry.cost || "—"} · <b className="text-[var(--gold-dim)]">Weight:</b> {entry.weight || "—"}
+                        </>
+                      ) : null}
+                      {entry.kind === "gear" ? (
+                        <>
+                          <b className="text-[var(--gold-dim)]">Cost:</b> {entry.cost || "—"} · <b className="text-[var(--gold-dim)]">Weight:</b> {entry.weight || "—"}
+                        </>
+                      ) : null}
+                    </p>
+                    {entry.description ? <div className="text-[0.92rem]" dangerouslySetInnerHTML={{ __html: formatMarkdownish(entry.description) }} /> : null}
                   </div>
                 ) : null}
               </article>

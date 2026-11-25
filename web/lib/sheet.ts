@@ -182,10 +182,11 @@ export function derivedInit(abilities: { key: string; score: number }[]): string
 export function derivedSkillVal(
   abilities: { key: string; score: number }[],
   prof: number,
-  skill: { name: string; proficient?: boolean },
+  skill: { name: string; proficient?: boolean; expertise?: boolean },
 ): string {
   const abi = SKILL_ABILITY[skill.name] || "INT";
-  return fmtMod(mod(abilityScore(abilities, abi)) + (skill.proficient ? Number(prof) || 0 : 0));
+  const bonus = skill.proficient ? (Number(prof) || 0) * (skill.expertise ? 2 : 1) : 0;
+  return fmtMod(mod(abilityScore(abilities, abi)) + bonus);
 }
 
 export function skillIsAuto(skill: { override?: boolean }): boolean {
@@ -235,16 +236,64 @@ export function sheetClassText(data: {
     .replace(/&middot;|&#183;|&nbsp;/gi, " ");
 }
 
-export type SheetClass = "sorcerer" | "unknown";
+export type SheetClass =
+  | "barbarian"
+  | "bard"
+  | "cleric"
+  | "druid"
+  | "fighter"
+  | "monk"
+  | "paladin"
+  | "ranger"
+  | "rogue"
+  | "sorcerer"
+  | "warlock"
+  | "wizard"
+  | "unknown"
+  | "ambiguous";
+
+const CLASS_WORDS: { id: Exclude<SheetClass, "unknown" | "ambiguous">; word: string }[] = [
+  { id: "barbarian", word: "barbarian" },
+  { id: "bard", word: "bard" },
+  { id: "cleric", word: "cleric" },
+  { id: "druid", word: "druid" },
+  { id: "fighter", word: "fighter" },
+  { id: "monk", word: "monk" },
+  { id: "paladin", word: "paladin" },
+  { id: "ranger", word: "ranger" },
+  { id: "rogue", word: "rogue" },
+  { id: "sorcerer", word: "sorcerer" },
+  { id: "warlock", word: "warlock" },
+  { id: "wizard", word: "wizard" },
+];
+
+function classMentions(text: string): Exclude<SheetClass, "unknown" | "ambiguous">[] {
+  const found: Exclude<SheetClass, "unknown" | "ambiguous">[] = [];
+  for (const entry of CLASS_WORDS) {
+    if (new RegExp(`\\b${entry.word}s?\\b`, "i").test(text)) found.push(entry.id);
+  }
+  if (!found.includes("sorcerer") && /\binnate sorcery\b/i.test(text)) found.push("sorcerer");
+  return found;
+}
 
 export function detectSheetClass(data: {
   subtitle?: string;
   traits?: { title?: string; body?: string }[];
   cantrips?: { tag?: string }[];
   prepared?: { tag?: string }[];
+  choices?: { classId?: string };
 }): SheetClass {
-  const text = sheetClassText(data);
-  return /\bsorcerers?\b/i.test(text) || /\binnate sorcery\b/i.test(text) ? "sorcerer" : "unknown";
+  const subtitle = (data.subtitle || "").replace(/<[^>]*>/g, " ").replace(/&middot;|&#183;|&nbsp;/gi, " ");
+  const inSubtitle = classMentions(subtitle);
+  if (inSubtitle.length === 1) return inSubtitle[0];
+  const saved = (data.choices?.classId || "").toLowerCase();
+  const savedHit = CLASS_WORDS.find((entry) => entry.id === saved);
+  if (savedHit) return savedHit.id;
+  if (inSubtitle.length > 1) return "ambiguous";
+  const inSheet = classMentions(sheetClassText(data));
+  if (inSheet.length > 1) return "ambiguous";
+  if (inSheet.length === 1) return inSheet[0];
+  return "unknown";
 }
 
 export function isShadowSorcerer(data: {
@@ -363,6 +412,11 @@ const SORCERER_LEVEL_2 = new Set([
 
 function spellLookupKey(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+export function knownSpellRoll(name: string): { attack?: boolean; damage: string } | undefined {
+  const key = spellLookupKey(name);
+  return CANTRIP_ROLLS[key] || PREPARED_ROLLS[key];
 }
 
 function charismaSpellAttack(sheet: { abilities: { key: string; score: number }[]; vitals: { prof?: number } }): string {

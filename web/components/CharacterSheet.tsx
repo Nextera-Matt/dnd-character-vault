@@ -4,6 +4,7 @@ import { createElement, useEffect, useLayoutEffect, useRef, useState, type FormE
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AutocompleteInput } from "@/components/AutocompleteInput";
+import { ClassChoicePanel, LEVEL_TIP, LevelGuide } from "@/components/LevelGuide";
 import { DiceTray, type AnnouncedRoll, type DiceHandle } from "@/components/DiceTray";
 import { MotionPage } from "@/components/Motion";
 import { ThemeSwitcher } from "@/components/ThemeProvider";
@@ -12,27 +13,18 @@ import {
   LANGUAGE_LIST,
   SKILL_LIST,
   WEAPON_LIST,
-  abilityScore,
   characterLevel,
   derivedInit,
   derivedSkillVal,
   detectSheetClass,
   fmtMod,
-  hasElvenLineage,
   initIsAuto,
-  isShadowSorcerer,
   mod,
   gearText,
-  advanceSorcererFrom3To4,
   normalizeSlots,
   normalizeSpellCard,
   ordinal,
   resolveCast,
-  levelUpCantrip,
-  levelUpPreparedSpell,
-  rollDie,
-  sorcererCantrips,
-  sorcererPrepared,
   spellHasCombatRoll,
   storedCharacterLevel,
   parseModifier,
@@ -52,7 +44,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   const [moveTo, setMoveTo] = useState("");
   const [mode, setMode] = useState<"chronicle" | "table">("chronicle");
   const [page, setPage] = useState("vitals");
-  const [levelGuide, setLevelGuide] = useState<{ from: number; to: number; chaAtOpen: number } | null>(null);
+  const [levelGuide, setLevelGuide] = useState<{ from: number; to: number } | null>(null);
+  const [levelJumpNote, setLevelJumpNote] = useState("");
   const dice = useRef<DiceHandle | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlight = useRef(false);
@@ -294,19 +287,25 @@ export default function CharacterSheet({ charId }: { charId: string }) {
     const prev = characterLevel(current);
     const stored = storedCharacterLevel(current);
     if (stored === next && prev === next) return;
-    const chaAtOpen = abilityScore(current.abilities, "CHA");
     patch((d) => {
       d.vitals.level = next;
       if (typeof d.level === "number") d.level = next;
     });
-    if (prev != null && next === prev + 1) setLevelGuide({ from: prev, to: next, chaAtOpen });
-    else setLevelGuide(null);
+    if (prev != null && (next === prev + 1 || next === prev - 1)) {
+      setLevelJumpNote("");
+      setLevelGuide({ from: prev, to: next });
+    } else {
+      setLevelGuide(null);
+      if (prev != null && Math.abs(next - prev) > 1) {
+        setLevelJumpNote("Step one level at a time so each gain or removal can be checked. This jump did not change hit points, spells, or features.");
+      }
+    }
   }
 
   const shownLevel = characterLevel(state);
 
   return (
-    <MotionPage>
+    <MotionPage className="sheet-prose">
       <nav className="sticky top-0 z-20 flex flex-wrap items-center justify-center gap-2 border-b border-[var(--hairline)] bg-[color-mix(in_srgb,var(--bg)_88%,transparent)] px-4 py-3 backdrop-blur-md">
         <Link href={`/session/?id=${payload.sessionId}`} className="btn">
           ← {payload.sessionName}
@@ -481,7 +480,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         <div className={`mx-auto flex flex-wrap items-center justify-center gap-3 ${table ? "mt-3 max-w-[920px]" : "mt-4 max-w-[640px]"}`}>
           <label
             className="inline-flex items-center gap-2 font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]"
-            title="Editing the subtitle does not level you up."
+            title={LEVEL_TIP}
           >
             Level
             <LevelField level={shownLevel} disabled={!isOwner} onCommit={commitLevel} />
@@ -492,13 +491,27 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             </span>
           ) : null}
         </div>
+        {levelJumpNote ? <p className="mx-auto mt-3 max-w-[640px] text-center text-sm text-[var(--ink-dim)]">{levelJumpNote}</p> : null}
+        <ClassChoicePanel
+          data={state}
+          isOwner={isOwner}
+          showGaps={!levelGuide}
+          onPatch={patch}
+          onBeginLevelOne={() => {
+            patch((draft) => {
+              draft.vitals.level = 1;
+              if (typeof draft.level === "number") draft.level = 1;
+            });
+            setLevelJumpNote("");
+            setLevelGuide({ from: 0, to: 1 });
+          }}
+        />
         {levelGuide && isOwner ? (
           <LevelGuide
             key={`${levelGuide.from}-${levelGuide.to}`}
             data={state}
             from={levelGuide.from}
             to={levelGuide.to}
-            chaAtOpen={levelGuide.chaAtOpen}
             onPatch={patch}
             onClose={() => setLevelGuide(null)}
           />
@@ -1352,7 +1365,7 @@ function LevelField({
       inputMode="numeric"
       disabled={disabled}
       aria-label="Level"
-      title="Editing the subtitle does not level you up."
+      title={LEVEL_TIP}
       defaultValue={level ?? ""}
       onFocus={(event) => {
         focused.current = true;
@@ -1369,330 +1382,3 @@ function LevelField({
   );
 }
 
-function joinNames(cards: { name?: string }[]): string {
-  const names = cards.map((card) => (card.name || "").trim()).filter((name) => name.length > 0);
-  if (names.length === 0) return "none yet";
-  if (names.length === 1) return names[0];
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
-
-function LevelGuide({
-  data,
-  from,
-  to,
-  chaAtOpen,
-  onPatch,
-  onClose,
-}: {
-  data: CharacterData;
-  from: number;
-  to: number;
-  chaAtOpen: number;
-  onPatch: (mutator: (draft: CharacterData) => void) => void;
-  onClose: () => void;
-}) {
-  const sheetClass = detectSheetClass(data);
-  const conScore = abilityScore(data.abilities, "CON");
-  const chaScore = abilityScore(data.abilities, "CHA");
-  const conMod = mod(conScore);
-  const averageHp = 4 + conMod;
-  const [asi, setAsi] = useState<null | "split" | string>(null);
-  const [plusTwo, setPlusTwo] = useState("CON");
-  const [hpDie, setHpDie] = useState<number | null>(null);
-  const [hpTaken, setHpTaken] = useState(false);
-  const asiLock = useRef(false);
-  const hpLock = useRef(false);
-  const [cantripName, setCantripName] = useState("");
-  const [preparedName, setPreparedName] = useState("");
-  const [cantripHint, setCantripHint] = useState("");
-  const [preparedHint, setPreparedHint] = useState("");
-  const sorcerer = sheetClass === "sorcerer";
-  const levelFour = sorcerer && to === 4;
-  const knownCantrips = sorcererCantrips(data.cantrips || []);
-  const knownPrepared = sorcererPrepared(data.prepared || []);
-  const cantripsShort = Math.max(0, 5 - knownCantrips.length);
-  const slots = Array.isArray(data.slots) ? data.slots : [];
-  const prof = Number(data.vitals.prof) || 0;
-  const levelPlan = levelFour
-    ? advanceSorcererFrom3To4({
-        proficiency: prof,
-        abilities: data.abilities,
-        slots,
-      })
-    : null;
-  const slotsReady = levelPlan
-    ? levelPlan.slots.every((target) => (slots.find((tier) => tier.level === target.level)?.total ?? 0) >= target.total)
-    : false;
-  const sorceryTarget = levelPlan ? levelPlan.sorceryPoints : to;
-  const chaGain = chaScore - chaAtOpen;
-  const attack = prof + mod(chaScore);
-  const dc = 8 + prof + mod(chaScore);
-  const milestones = [
-    `Level 5: ${["proficiency +3", "cantrip damage increases", "3rd-level slots", hasElvenLineage(data) ? "High Elf Misty Step" : ""].filter(Boolean).join(", ")}`,
-    isShadowSorcerer(data) ? "Level 6: the next Shadow feature" : "",
-  ]
-    .filter(Boolean)
-    .join(". ");
-
-  function addHp(gain: number) {
-    if (hpLock.current) return;
-    hpLock.current = true;
-    setHpTaken(true);
-    onPatch((draft) => {
-      draft.vitals.hpMax += gain;
-      draft.vitals.hpCur += gain;
-    });
-  }
-
-  return (
-    <section className="level-gain mx-auto mt-4 max-w-[640px] p-4 text-left text-sm" aria-label="What you gain">
-      <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-base mb-1">What you gain at level {to}</h2>
-      <p className="m-0 text-[var(--ink-dim)]">From level {from}. Nothing else on the sheet changes until you accept it.</p>
-      {sheetClass === "unknown" ? (
-        <p className="mt-3 mb-0">
-          Level {to} is saved. This sheet does not name a class, so nothing else was changed. Add one hit die plus the modifier that class uses. Proficiency bonus increases at levels 5, 9, 13, and 17. Check the class table.
-        </p>
-      ) : null}
-      {sorcerer && !levelFour ? (
-        <p className="mt-3 mb-0">
-          Level {to} is saved. A sorcerer&apos;s hit die is a d6. Proficiency bonus increases at levels 5, 9, 13, and 17. Sorcery points equal your level. Check the sorcerer table for cantrips, prepared spells, and slots.
-        </p>
-      ) : null}
-      {levelFour ? (
-        <div className="mt-3 flex flex-col gap-3">
-          <div>
-            <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Ability Score Improvement</div>
-            <p className="m-0 mt-1">+2 to one score, or +1 to two scores. No new metamagic or subclass feature.</p>
-            {asi ? (
-              <p className="m-0 mt-1">Ability increase accepted.</p>
-            ) : (
-              <>
-                <p className="m-0 mt-1">
-                  Suggested: +1 CON ({conScore} to {conScore + 1}, mod {fmtMod(mod(conScore + 1))}) and +1 CHA ({chaScore} to {chaScore + 1}, mod {fmtMod(mod(chaScore + 1))}).
-                </p>
-                <button
-                  type="button"
-                  className="btn mt-2"
-                  onClick={() => {
-                    if (asiLock.current) return;
-                    asiLock.current = true;
-                    setAsi("split");
-                    onPatch((draft) => {
-                      ["CON", "CHA"].forEach((key) => {
-                        const ability = draft.abilities.find((row) => row.key === key);
-                        if (ability) ability.score += 1;
-                      });
-                    });
-                  }}
-                >
-                  Accept +1 CON and +1 CHA
-                </button>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <span>Or +2</span>
-                  <select className="bg-[var(--bg-raised)] border border-[var(--hairline)] text-xs px-2 py-1" value={plusTwo} onChange={(event) => setPlusTwo(event.target.value)} aria-label="Ability for a +2 increase">
-                    {data.abilities.map((ability) => (
-                      <option key={ability.key} value={ability.key}>
-                        {ability.key} ({ability.score} to {ability.score + 2})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => {
-                      if (asiLock.current) return;
-                      asiLock.current = true;
-                      setAsi(plusTwo);
-                      onPatch((draft) => {
-                        const ability = draft.abilities.find((row) => row.key === plusTwo);
-                        if (ability) ability.score += 2;
-                      });
-                    }}
-                  >
-                    Accept +2
-                  </button>
-                </div>
-              </>
-            )}
-            {chaGain > 0 ? (
-              <p className="m-0 mt-2">
-                Spell attack {fmtMod(attack)}, save DC {dc} ({dc + 1} during Innate Sorcery).
-              </p>
-            ) : null}
-          </div>
-          <p className="m-0">Proficiency stays +{levelPlan ? levelPlan.proficiency : prof} until level 5.</p>
-          <p className="m-0">
-            <span className="underline decoration-dotted cursor-help" title={`${milestones}.`}>
-              Next milestones
-            </span>
-          </p>
-        </div>
-      ) : null}
-      {sorcerer ? (
-        <div className="mt-3">
-          <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Hit points</div>
-          <p className="m-0 mt-1">One sorcerer hit die, d6 + CON mod. Average is 4 + CON mod ({fmtMod(conMod)}) = {averageHp}. A roll happens only if you ask for one.</p>
-          {hpTaken ? (
-            <p className="m-0 mt-1">Hit points added.</p>
-          ) : (
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" className="btn" onClick={() => addHp(averageHp)}>
-                Take average ({averageHp})
-              </button>
-              <button type="button" className="btn" onClick={() => setHpDie(rollDie(6))}>
-                Roll d6
-              </button>
-              {hpDie != null ? (
-                <button type="button" className="btn" onClick={() => addHp(hpDie + conMod)}>
-                  Add {hpDie} + CON mod = {hpDie + conMod}
-                </button>
-              ) : null}
-            </div>
-          )}
-        </div>
-      ) : null}
-      {sorcerer ? (
-        <div className="mt-3">
-          <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Sorcery points</div>
-          <p className="m-0 mt-1">Sorcery points become equal to your level ({sorceryTarget}).</p>
-          {data.vitals.sorceryPoints === sorceryTarget ? (
-            <p className="m-0 mt-1">Sorcery points are {sorceryTarget}.</p>
-          ) : (
-            <button type="button" className="btn mt-2" onClick={() => onPatch((draft) => {
-              const plan = levelPlan
-                ? advanceSorcererFrom3To4({
-                    proficiency: Number(draft.vitals.prof) || 0,
-                    abilities: draft.abilities,
-                    slots: Array.isArray(draft.slots) ? draft.slots : [],
-                  })
-                : null;
-              draft.vitals.sorceryPoints = plan ? plan.sorceryPoints : to;
-            })}>
-              Set sorcery points to {sorceryTarget}
-            </button>
-          )}
-        </div>
-      ) : null}
-      {levelFour ? (
-        <>
-          <div className="mt-3">
-            <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Cantrips</div>
-            <p className="m-0 mt-1">
-              5 sorcerer cantrips at level 4. You have {knownCantrips.length}: {joinNames(knownCantrips)}. Mage Hand, Toll the Dead, and Prestidigitation do not count.
-              {cantripsShort > 0 ? ` Add ${cantripsShort} more.` : " That count is already met."}
-            </p>
-            {cantripsShort > 0 ? (
-              <div className="mt-2 flex flex-wrap items-end gap-2">
-                <label className="flex min-w-[12rem] flex-1 flex-col gap-1 text-left">
-                  <span className="text-xs text-[var(--ink-dim)]">Cantrip name</span>
-                  <input
-                    type="text"
-                    className="spell-name"
-                    aria-label="New sorcerer cantrip"
-                    placeholder="Type a cantrip"
-                    value={cantripName}
-                    autoComplete="off"
-                    onChange={(event) => {
-                      setCantripName(event.target.value);
-                      if (cantripHint) setCantripHint("");
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="btn shrink-0"
-                  onClick={() => {
-                    const card = levelUpCantrip(cantripName, data);
-                    if (!card) {
-                      setCantripHint("Type a cantrip name first.");
-                      return;
-                    }
-                    onPatch((draft) => {
-                      draft.cantrips = Array.isArray(draft.cantrips) ? draft.cantrips : [];
-                      draft.cantrips.push({ ...card });
-                    });
-                    setCantripName("");
-                    setCantripHint("");
-                  }}
-                >
-                  Add cantrip
-                </button>
-                {cantripHint ? <p className="m-0 w-full text-xs text-[var(--gold)]">{cantripHint}</p> : null}
-              </div>
-            ) : null}
-          </div>
-          <div className="mt-3">
-            <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Prepared spells</div>
-            <p className="m-0 mt-1">
-              6 at level 3, {levelPlan ? levelPlan.preparedCount : 7} at level 4. Counting now: {joinNames(knownPrepared)}. Shield, Detect Magic, and Darkness do not count. The new room is open.
-            </p>
-            <div className="mt-2 flex flex-wrap items-end gap-2">
-              <label className="flex min-w-[12rem] flex-1 flex-col gap-1 text-left">
-                <span className="text-xs text-[var(--ink-dim)]">Prepared spell name</span>
-                <input
-                  type="text"
-                  className="spell-name"
-                  aria-label="Prepared spell you choose"
-                  placeholder="Type a spell"
-                  value={preparedName}
-                  autoComplete="off"
-                  onChange={(event) => {
-                    setPreparedName(event.target.value);
-                    if (preparedHint) setPreparedHint("");
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                className="btn shrink-0"
-                onClick={() => {
-                  const card = levelUpPreparedSpell(preparedName, data);
-                  if (!card) {
-                    setPreparedHint("Type a spell name first.");
-                    return;
-                  }
-                  onPatch((draft) => {
-                    draft.prepared = Array.isArray(draft.prepared) ? draft.prepared : [];
-                    draft.prepared.push({ ...card });
-                  });
-                  setPreparedName("");
-                  setPreparedHint("");
-                }}
-              >
-                Add prepared spell
-              </button>
-              {preparedHint ? <p className="m-0 w-full text-xs text-[var(--gold)]">{preparedHint}</p> : null}
-            </div>
-          </div>
-          <div className="mt-3">
-            <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Spell slots</div>
-            <p className="m-0 mt-1">Level 4 has four 1st-level slots and three 2nd-level slots. Used pips stay.</p>
-            {slotsReady ? (
-              <p className="m-0 mt-1">Totals already include at least four 1st and three 2nd.</p>
-            ) : (
-              <button
-                type="button"
-                className="btn mt-2"
-                onClick={() =>
-                  onPatch((draft) => {
-                    const plan = advanceSorcererFrom3To4({
-                      proficiency: Number(draft.vitals.prof) || 0,
-                      abilities: draft.abilities,
-                      slots: Array.isArray(draft.slots) ? draft.slots : normalizeSlots(draft.slots),
-                    });
-                    draft.slots = plan.slots;
-                  })
-                }
-              >
-                Raise slot totals
-              </button>
-            )}
-          </div>
-        </>
-      ) : null}
-      <button type="button" className="btn mt-4" onClick={onClose}>
-        Close
-      </button>
-    </section>
-  );
-}

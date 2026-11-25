@@ -8,6 +8,7 @@ export type Skill = {
   name: string;
   val: string;
   proficient?: boolean;
+  expertise?: boolean;
   override?: boolean;
 };
 
@@ -73,6 +74,7 @@ export type CharacterData = {
     flaw: string;
   };
   backstoryHTML: string;
+  choices?: import("./classes").CharacterChoices;
 };
 
 export type MeUser = {
@@ -186,3 +188,39 @@ export type SrdItem = {
   requiresAttunement?: boolean;
   description: string;
 };
+
+export type SrdWeapon = {
+  kind: "weapon";
+  name: string;
+  category: string;
+  range: string;
+  damage: string;
+  properties: string;
+  mastery: string;
+  weight: string;
+  cost: string;
+  description: string;
+};
+
+export type SrdArmor = {
+  kind: "armor";
+  name: string;
+  category: string;
+  ac: string;
+  strength: string;
+  stealth: string;
+  weight: string;
+  cost: string;
+  description: string;
+};
+
+export type SrdGear = {
+  kind: "gear";
+  name: string;
+  category: string;
+  cost: string;
+  weight: string;
+  description: string;
+};
+
+export type SrdEquipment = SrdWeapon | SrdArmor | SrdGear;
