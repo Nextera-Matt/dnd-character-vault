@@ -1,9 +1,26 @@
-/** Smallest grid the scene route will store. Also the stand-in when the field is empty or below this. */
+/** Smallest number of squares across the map width. Also the stand-in when the field is empty or below this. */
 export const GRID_SQUARE_MIN = 10;
-/** Cap on squares along one side. The scene route stores `gridSize`; values above this are rejected. */
+/** Cap on squares across the map width. The scene route stores `gridSize`; values above this are rejected. */
 export const GRID_SQUARE_MAX = 100;
-/** Product default for a new scene and for a payload that omits the grid. */
+/**
+ * Product default for a new scene and for a payload that omits the grid.
+ * On the blank 2400-wide scene this is about 34px per cell, still a readable battle map at the default zoom.
+ */
 export const GRID_SQUARE_DEFAULT = 70;
+/** World size of a scene that has no map image yet. The grid is measured across this, not the panel. */
+export const EMPTY_MAP_WIDTH = 2400;
+export const EMPTY_MAP_HEIGHT = 1600;
+
+export type GridCell = {
+  /** World units across one cell. Equal to `height`. */
+  width: number;
+  /** World units down one cell. Equal to `width`. */
+  height: number;
+  /** Saved square count: how many cells span the map width. */
+  columns: number;
+  /** How many of those square cells fit down the map. Not forced to equal `columns`. */
+  rows: number;
+};
 
 export type SceneRecord = {
   id: number;
@@ -89,8 +106,21 @@ export function mediaUrl(value: string | null | undefined): string | null {
 }
 
 /**
- * Square count to send as `gridSize`.
- * Empty or below the minimum becomes the smallest playable grid.
+ * One square cell for a map of `mapWidth` by `mapHeight`.
+ * `squaresAcross` is the saved count along the width. Cell height is the same length as cell width;
+ * the row count is however many of those cells fit, so a wide map is not stretched into squares.
+ */
+export function gridCellSize(squaresAcross: number, mapWidth: number, mapHeight: number): GridCell {
+  const columns = squaresAcross > 0 ? squaresAcross : GRID_SQUARE_DEFAULT;
+  const width = mapWidth > 0 ? mapWidth : EMPTY_MAP_WIDTH;
+  const height = mapHeight > 0 ? mapHeight : EMPTY_MAP_HEIGHT;
+  const cell = width / columns;
+  return { width: cell, height: cell, columns, rows: height / cell };
+}
+
+/**
+ * Square count to send as `gridSize`: how many squares span the map width.
+ * Empty or below the minimum becomes the smallest playable count (largest cells).
  * A valid count, including the existing default of 70, is kept.
  * Anything that is not a whole number in range is rejected.
  */

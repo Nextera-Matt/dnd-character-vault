@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  EMPTY_MAP_HEIGHT,
+  EMPTY_MAP_WIDTH,
   GRID_SQUARE_DEFAULT,
   GRID_SQUARE_MAX,
   GRID_SQUARE_MIN,
+  gridCellSize,
   normalizeGridSize,
   readGridSize,
 } from "../web/lib/table-types.ts";
@@ -34,6 +37,20 @@ test("nonsense square counts are rejected", () => {
   assert.equal(normalizeGridSize("101"), null);
   assert.equal(normalizeGridSize(1000), null);
   assert.equal(normalizeGridSize(Number.NaN), null);
+});
+
+test("10 squares across are larger than 100, and each cell is square", () => {
+  const coarse = gridCellSize(10, EMPTY_MAP_WIDTH, EMPTY_MAP_HEIGHT);
+  const fine = gridCellSize(100, EMPTY_MAP_WIDTH, EMPTY_MAP_HEIGHT);
+  assert.ok(coarse.width > fine.width);
+  assert.equal(coarse.width, EMPTY_MAP_WIDTH / 10);
+  assert.equal(fine.width, EMPTY_MAP_WIDTH / 100);
+  assert.equal(coarse.width, coarse.height);
+  assert.equal(fine.width, fine.height);
+  assert.equal(coarse.columns, 10);
+  assert.equal(fine.columns, 100);
+  assert.equal(coarse.rows, EMPTY_MAP_HEIGHT / coarse.width);
+  assert.notEqual(coarse.rows, coarse.columns);
 });
 
 test("the grid shown after refresh is the value the server stored", () => {

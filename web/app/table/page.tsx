@@ -9,8 +9,12 @@ import { ApiError, api } from "@/lib/api";
 import {
   asScene,
   asToken,
+  EMPTY_MAP_HEIGHT,
+  EMPTY_MAP_WIDTH,
+  GRID_SQUARE_DEFAULT,
   GRID_SQUARE_MAX,
   GRID_SQUARE_MIN,
+  gridCellSize,
   normalizeGridSize,
   type DrawingRecord,
   type FogRecord,
@@ -249,8 +253,9 @@ function TableInner() {
     let frame = 0;
     const draw = () => {
       const parent = canvas.parentElement;
-      const width = parent?.clientWidth ?? 800;
-      const height = parent?.clientHeight ?? 600;
+      // Bitmap matches the laid-out box so CSS cannot stretch a cell into a rectangle.
+      const width = Math.max(1, Math.floor(canvas.clientWidth || parent?.clientWidth || 800));
+      const height = Math.max(1, Math.floor(canvas.clientHeight || parent?.clientHeight || 600));
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
@@ -263,20 +268,22 @@ function TableInner() {
       ctx.setTransform(cam.scale, 0, 0, cam.scale, cam.x, cam.y);
       const map = current?.mapUrl ? imageFor(current.mapUrl) : null;
       if (map?.complete && map.naturalWidth) ctx.drawImage(map, 0, 0);
-      const grid = current?.gridSize ?? 70;
+      const bounds = mapBounds(current);
+      const cell = gridCellSize(current?.gridSize ?? GRID_SQUARE_DEFAULT, bounds.w, bounds.h).width;
       const ox = current?.gridOffsetX ?? 0;
       const oy = current?.gridOffsetY ?? 0;
-      const bounds = map?.naturalWidth ? { w: map.naturalWidth, h: map.naturalHeight } : { w: 2400, h: 1600 };
       ctx.strokeStyle = "rgba(212,160,84,0.28)";
       ctx.lineWidth = 1 / cam.scale;
       ctx.beginPath();
-      for (let x = ox % grid; x < bounds.w; x += grid) {
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, bounds.h);
-      }
-      for (let y = oy % grid; y < bounds.h; y += grid) {
-        ctx.moveTo(0, y);
-        ctx.lineTo(bounds.w, y);
+      if (cell > 0) {
+        for (let x = positiveMod(ox, cell); x < bounds.w; x += cell) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, bounds.h);
+        }
+        for (let y = positiveMod(oy, cell); y < bounds.h; y += cell) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(bounds.w, y);
+        }
       }
       ctx.stroke();
       for (const drawing of drawings) strokePoints(ctx, drawing.points, drawing.color, drawing.width / cam.scale);
@@ -288,12 +295,12 @@ function TableInner() {
         ctx.lineWidth = (wall.door ? 3 : 2) / cam.scale;
         ctx.stroke();
       }
-      for (const token of tokensRef.current) drawToken(ctx, token, grid, images.current, token.id === selected);
+      for (const token of tokensRef.current) drawToken(ctx, token, cell, images.current, token.id === selected);
       if (draft.current.length) strokePoints(ctx, draft.current, "#d4654f", 2 / cam.scale);
       if (measure.current && measure.current.length === 2) {
         strokePoints(ctx, measure.current, "#8faf72", 2 / cam.scale);
         const [a, b] = measure.current;
-        const squares = Math.hypot(b[0] - a[0], b[1] - a[1]) / grid;
+        const squares = cell > 0 ? Math.hypot(b[0] - a[0], b[1] - a[1]) / cell : 0;
         ctx.fillStyle = "#f4f0e8";
         ctx.font = `${14 / cam.scale}px sans-serif`;
         ctx.fillText(`${squares.toFixed(1)} sq · ${Math.round(squares * 5)} ft`, b[0] + 8, b[1]);
@@ -321,7 +328,7 @@ function TableInner() {
           for (const reveal of fog) fillPoly(mctx, reveal.polygon);
           for (const token of tokensRef.current) {
             if (token.ownerUserId !== me?.id) continue;
-            const radius = (token.vision === "none" ? token.lightBright || token.lightDim : token.visionRadius) * grid;
+            const radius = (token.vision === "none" ? token.lightBright || token.lightDim : token.visionRadius) * cell;
             if (radius <= 0) continue;
             fillPoly(mctx, visibilityPolygon(token.x, token.y, radius, wallsRef.current));
           }
@@ -342,10 +349,11 @@ function TableInner() {
   }
 
   function tokenAt(point: Point): TokenRecord | null {
-    const grid = scene?.gridSize ?? 70;
+    const bounds = mapBounds(scene);
+    const cell = gridCellSize(scene?.gridSize ?? GRID_SQUARE_DEFAULT, bounds.w, bounds.h).width;
     for (let i = tokens.length - 1; i >= 0; i -= 1) {
       const token = tokens[i];
-      const radius = (token.size * grid) / 2;
+      const radius = (token.size * cell) / 2;
       if (Math.hypot(point[0] - token.x, point[1] - token.y) <= radius) return token;
     }
     return null;
@@ -685,7 +693,7 @@ function TableInner() {
         <div ref={mapRef} className="relative min-w-0 flex-1 touch-none">
           <canvas
             ref={canvasRef}
-            className="h-full w-full touch-none"
+            className="block h-full w-full touch-none"
             onPointerDown={(event) => void onPointerDown(event)}
             onPointerMove={onPointerMove}
             onPointerUp={() => void onPointerUp()}
@@ -849,6 +857,20 @@ function TableInner() {
       </div>
     </div>
   );
+}
+
+function mapBounds(scene: SceneRecord | null): { w: number; h: number } {
+  const map = scene?.mapUrl ? imageFor(scene.mapUrl) : null;
+  if (map?.complete && map.naturalWidth > 0 && map.naturalHeight > 0) {
+    return { w: map.naturalWidth, h: map.naturalHeight };
+  }
+  return { w: EMPTY_MAP_WIDTH, h: EMPTY_MAP_HEIGHT };
+}
+
+function positiveMod(value: number, step: number): number {
+  if (!(step > 0)) return 0;
+  const remainder = value % step;
+  return remainder < 0 ? remainder + step : remainder;
 }
 
 function imageFor(url: string): HTMLImageElement {
