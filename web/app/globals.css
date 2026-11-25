@@ -199,6 +199,242 @@ button {
   border-color: var(--gold);
 }
 
+/* Creation and level-up. Same vellum tokens. Cards stay in normal flow so notes cannot cover the buttons below. */
+.guide-flow {
+  font-size: 1.05rem;
+  line-height: 1.45;
+}
+
+.sheet-prose .level-gain .btn,
+.sheet-prose .guide-flow .btn,
+.level-gain .btn,
+.guide-flow .btn {
+  font-size: 1rem;
+  line-height: 1.35;
+  padding: 0.6rem 0.95rem;
+}
+
+.step-rail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.85rem;
+}
+
+.step-pip {
+  font: inherit;
+  font-size: 1rem;
+  color: var(--ink-dim);
+  background: transparent;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 0.4rem 0.8rem;
+  cursor: pointer;
+  position: static;
+}
+
+.step-pip[aria-current="step"] {
+  color: var(--ink);
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 16%, var(--bg-raised));
+}
+
+.step-pip.is-done {
+  color: var(--ink);
+}
+
+.step-title {
+  font-family: var(--font-cinzel), var(--font-sans), sans-serif;
+  color: var(--gold);
+  font-size: 1.55rem;
+  line-height: 1.2;
+  margin: 0.9rem 0 0;
+}
+
+.step-kicker,
+.step-help,
+.guide-done {
+  margin: 0.35rem 0 0;
+  font-size: 1.05rem;
+  line-height: 1.45;
+}
+
+.step-kicker,
+.guide-done {
+  color: var(--ink-dim);
+}
+
+.step-help {
+  color: var(--ink);
+}
+
+.step-note {
+  margin: 0.35rem 0 0;
+  color: var(--gold);
+  font-size: 1.05rem;
+  line-height: 1.45;
+}
+
+.step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 1rem;
+}
+
+.pick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+  gap: 0.7rem;
+  margin-top: 0.85rem;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+}
+
+.pick-scroll {
+  width: 100%;
+  max-height: 24rem;
+  margin-top: 0.85rem;
+  overflow: auto;
+  position: static;
+}
+
+.pick-scroll .pick-grid,
+.pick-scroll .chip-row {
+  margin-top: 0;
+}
+
+.pick-card,
+.pick-chip,
+.score-chip {
+  font: inherit;
+  font-size: 1.05rem;
+  line-height: 1.35;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--hairline);
+  cursor: pointer;
+  position: static;
+}
+
+.pick-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 5.5rem;
+  text-align: left;
+  border-radius: 8px;
+  padding: 0.9rem 1rem;
+}
+
+.pick-card.is-static {
+  align-items: stretch;
+  cursor: default;
+}
+
+.pick-chip {
+  border-radius: 999px;
+  padding: 0.5rem 0.9rem;
+}
+
+.score-chip {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 1.35rem;
+  min-width: 3.1rem;
+  min-height: 3.1rem;
+  border-radius: 8px;
+  padding: 0.35rem 0.6rem;
+}
+
+.pick-card.is-selected,
+.pick-card[aria-pressed="true"],
+.pick-chip.is-selected,
+.pick-chip[aria-pressed="true"],
+.score-chip.is-armed,
+.score-chip[aria-pressed="true"] {
+  border-color: var(--gold);
+  box-shadow: inset 0 0 0 1px var(--gold);
+  background: color-mix(in srgb, var(--gold) 14%, var(--bg-raised));
+}
+
+.pick-card:hover:not(:disabled),
+.pick-chip:hover:not(:disabled),
+.score-chip:hover:not(:disabled),
+.step-pip:hover {
+  border-color: var(--gold-dim);
+}
+
+.pick-card:disabled,
+.pick-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pick-kicker {
+  display: block;
+  margin-bottom: 0.2rem;
+  color: var(--gold);
+  font-size: 0.95rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.pick-note {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--ink-dim);
+  font-size: 1rem;
+  line-height: 1.4;
+  position: static;
+}
+
+.ability-board {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin-top: 0.85rem;
+}
+
+@media (min-width: 720px) {
+  .ability-board {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+.ability-tile {
+  align-items: center;
+  justify-content: center;
+  min-height: 6.4rem;
+  text-align: center;
+  padding: 0.6rem 0.35rem;
+}
+
+.ability-key {
+  color: var(--gold);
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ability-score {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 1.7rem;
+  line-height: 1.1;
+}
+
+.ability-mod {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 1.05rem;
+  color: var(--ink-dim);
+}
+
 .theme-switch {
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
   font-size: 0.8125rem;

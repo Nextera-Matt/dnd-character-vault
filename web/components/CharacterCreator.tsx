@@ -10,6 +10,7 @@ import {
   applyStartingPackage,
   assignAbilityScores,
   assignmentFromSlots,
+  attackForWeapon,
   creationProfile,
   levelOneFeatureNotes,
   mergeLevelOneTraits,
@@ -18,21 +19,34 @@ import {
   suggestedPlacement,
   type StartingOption,
 } from "@/lib/creation";
-import { LANGUAGE_LIST, SKILL_LIST } from "@/lib/sheet";
+import { LANGUAGE_LIST, SKILL_LIST, fmtMod, mod } from "@/lib/sheet";
 import type { CharacterData } from "@/lib/types";
+
+const CREATION_STEPS = [
+  { id: "scores", label: "Scores" },
+  { id: "skills", label: "Skills" },
+  { id: "languages", label: "Languages" },
+  { id: "features", label: "Features" },
+  { id: "gear", label: "Gear" },
+] as const;
+
+type StepId = (typeof CREATION_STEPS)[number]["id"];
 
 export function CharacterCreator({
   data,
   classDef,
   onPatch,
+  onComplete,
 }: {
   data: CharacterData;
   classDef: ClassDef;
   onPatch: (mutator: (draft: CharacterData) => void) => void;
+  onComplete?: () => void;
 }) {
   const profile = creationProfile(classDef.id);
   const [pool, setPool] = useState<number[] | null>(null);
   const [slots, setSlots] = useState<string[]>([]);
+  const [armed, setArmed] = useState<number | null>(null);
   const [scoresDone, setScoresDone] = useState(false);
   const [scoreNote, setScoreNote] = useState("");
   const [skills, setSkills] = useState<string[]>([]);
@@ -42,22 +56,59 @@ export function CharacterCreator({
   const [langsDone, setLangsDone] = useState(false);
   const [featuresDone, setFeaturesDone] = useState(false);
   const [gearDone, setGearDone] = useState("");
+  const [step, setStep] = useState(0);
+  const [continued, setContinued] = useState(false);
 
   if (!profile) return null;
   const kit = profile;
+  const finished = scoresDone && skillsDone && langsDone && featuresDone && Boolean(gearDone);
+  if (finished && continued) {
+    return <p className="guide-done">Creation is on the sheet.</p>;
+  }
 
   const skillOptions = kit.skills.length > 0 ? kit.skills : SKILL_LIST;
   const assignment = pool ? assignmentFromSlots(pool, slots) : null;
   const saves = kit.saves.map((key) => ABILITY_LABEL[key]).join(" and ");
+  const current = CREATION_STEPS[Math.min(step, CREATION_STEPS.length - 1)];
+  const done: Record<StepId, boolean> = {
+    scores: scoresDone,
+    skills: skillsDone,
+    languages: langsDone,
+    features: featuresDone,
+    gear: Boolean(gearDone),
+  };
+  const languageChoices = [
+    ...kit.languages,
+    ...LANGUAGE_LIST.filter((name) => name !== "Common" && !kit.languages.some((lang) => lang.toLowerCase() === name.toLowerCase())),
+  ];
+
+  function advance() {
+    setStep((currentStep) => Math.min(CREATION_STEPS.length - 1, currentStep + 1));
+  }
 
   function openPool(next: number[]) {
     setPool(next);
     setSlots(next.map(() => ""));
+    setArmed(null);
     setScoreNote("");
   }
 
-  function setSlot(index: number, key: string) {
-    setSlots((current) => current.map((value, i) => (i === index ? key : value)));
+  function placeOn(key: string) {
+    if (armed == null) {
+      const index = slots.findIndex((slot) => slot === key);
+      if (index >= 0) {
+        setSlots((currentSlots) => currentSlots.map((value, i) => (i === index ? "" : value)));
+        setArmed(index);
+      }
+      setScoreNote("");
+      return;
+    }
+    setSlots((currentSlots) => {
+      const next = currentSlots.map((value) => (value === key ? "" : value));
+      next[armed] = key;
+      return next;
+    });
+    setArmed(null);
     setScoreNote("");
   }
 
@@ -72,6 +123,7 @@ export function CharacterCreator({
     });
     setScoresDone(true);
     setScoreNote("");
+    advance();
   }
 
   function keepDefaults() {
@@ -80,84 +132,102 @@ export function CharacterCreator({
     });
     setScoresDone(true);
     setScoreNote("");
+    advance();
   }
 
   function toggleSkill(name: string) {
-    setSkills((current) => {
-      const has = current.some((item) => item.toLowerCase() === name.toLowerCase());
-      if (has) return current.filter((item) => item.toLowerCase() !== name.toLowerCase());
-      if (current.length >= kit.skillCount) return current;
-      return [...current, name];
+    setSkills((currentSkills) => {
+      const has = currentSkills.some((item) => item.toLowerCase() === name.toLowerCase());
+      if (has) return currentSkills.filter((item) => item.toLowerCase() !== name.toLowerCase());
+      if (currentSkills.length >= kit.skillCount) return currentSkills;
+      return [...currentSkills, name];
     });
   }
 
   function toggleLang(name: string) {
-    setLangs((current) => {
-      const has = current.some((item) => item.toLowerCase() === name.toLowerCase());
-      if (has) return current.filter((item) => item.toLowerCase() !== name.toLowerCase());
-      return [...current, name];
+    setLangs((currentLangs) => {
+      const has = currentLangs.some((item) => item.toLowerCase() === name.toLowerCase());
+      if (has) return currentLangs.filter((item) => item.toLowerCase() !== name.toLowerCase());
+      return [...currentLangs, name];
     });
   }
 
   return (
-    <div className="mt-4 border-t border-[var(--hairline)] pt-3">
-      <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-sm">New {classDef.name}</div>
-      <p className="m-0 mt-1 text-[var(--ink-dim)]">
-        This sheet is still blank, so creation walks the SRD steps. An existing character with scores, spells, or gear does not see this.
-      </p>
+    <div className="guide-flow mt-4 border-t border-[var(--hairline)] pt-3">
+      <nav className="step-rail" aria-label="Creation steps">
+        {CREATION_STEPS.map((item, index) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`step-pip${done[item.id] ? " is-done" : ""}`}
+            aria-current={item.id === current.id ? "step" : undefined}
+            onClick={() => setStep(index)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
+      <p className="step-kicker">Step {step + 1} of {CREATION_STEPS.length} · New {classDef.name}</p>
+      <h3 className="step-title">{current.label}</h3>
 
-      <div className="mt-3">
-        <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Ability scores</div>
-        {scoresDone ? (
-          <p className="m-0 mt-1">
-            Scores saved ({data.abilities.map((ability) => `${ability.key} ${ability.score}`).join(", ")}). {saves} saving throws are marked.
-          </p>
+      {current.id === "scores" ? (
+        scoresDone ? (
+          <p className="guide-done">Scores saved ({data.abilities.map((ability) => `${ability.key} ${ability.score}`).join(", ")}). {saves} saving throws are marked.</p>
         ) : (
           <>
-            <p className="m-0 mt-1">
-              Primary ability: {classDef.primaryAbilityText}. A suggested spread puts the highest score there and the next in Constitution. Nothing is written until you accept it, or you keep every score at 10.
+            <p className="step-help">
+              Primary ability: {classDef.primaryAbilityText}. Place the highest score there if you want the suggested spread. Nothing is written until you accept it.
             </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" className="btn" onClick={() => openPool(standardArray())}>
-                Use the standard array
-              </button>
-              <button type="button" className="btn" onClick={() => openPool(rollAbilitySet(() => Math.random()))}>
-                Roll 4d6, drop the lowest
-              </button>
-              <button type="button" className="btn" onClick={keepDefaults}>
-                Keep every score at 10
-              </button>
-            </div>
             {pool ? (
               <>
-                <p className="m-0 mt-2">Rolled or chosen scores: {pool.join(", ")}.</p>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                  {pool.map((score, index) => (
-                    <label key={`${score}-${index}`} className="flex items-center gap-2 text-sm">
-                      <span className="w-8 font-[family-name:var(--font-mono)]">{score}</span>
-                      <select
-                        className="min-w-0 flex-1 bg-[var(--bg-raised)] border border-[var(--hairline)] px-2 py-1"
-                        aria-label={`Assign ${score}`}
-                        value={slots[index] || ""}
-                        onChange={(event) => setSlot(index, event.target.value)}
-                      >
-                        <option value="">Assign to…</option>
-                        {ABILITY_ORDER.map((key) => (
-                          <option key={key} value={key} disabled={slots.some((slot, slotIndex) => slot === key && slotIndex !== index)}>
-                            {key} · {ABILITY_LABEL[key]}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                <p className="step-help">
+                  {armed == null ? "Choose a number, then place it on an ability." : `Placing ${pool[armed]}. Choose an ability. Click a filled ability to pick that number back up.`}
+                </p>
+                <div className="chip-row" aria-label="Scores left to place">
+                  {slots.map((slot, index) => slot ? null : (
+                    <button
+                      key={`${pool[index]}-${index}`}
+                      type="button"
+                      className={`score-chip${armed === index ? " is-armed" : ""}`}
+                      aria-pressed={armed === index}
+                      aria-label={`Place ${pool[index]}`}
+                      onClick={() => {
+                        setArmed((currentArmed) => (currentArmed === index ? null : index));
+                        setScoreNote("");
+                      }}
+                    >
+                      {pool[index]}
+                    </button>
                   ))}
                 </div>
-                <div className="mt-2 flex flex-wrap gap-2">
+                {slots.every(Boolean) ? <p className="guide-done">All six numbers are placed.</p> : null}
+                <div className="ability-board">
+                  {ABILITY_ORDER.map((key) => {
+                    const index = slots.findIndex((slot) => slot === key);
+                    const score = index >= 0 && pool ? pool[index] : null;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`pick-card ability-tile${score != null ? " is-selected" : ""}`}
+                        aria-label={score == null ? `${ABILITY_LABEL[key]}, empty` : `${ABILITY_LABEL[key]}, ${score}, ${fmtMod(mod(score))}`}
+                        onClick={() => placeOn(key)}
+                      >
+                        <span className="ability-key">{key}</span>
+                        <span className="ability-score">{score == null ? "—" : score}</span>
+                        <span className="ability-mod">{score == null ? "Place" : fmtMod(mod(score))}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="step-actions">
                   <button
                     type="button"
                     className="btn"
                     onClick={() => {
                       setSlots(suggestedPlacement(classDef.primaryAbilities, pool));
-                      setScoreNote("Suggestion filled in. Accept it, or change the assignments first.");
+                      setArmed(null);
+                      setScoreNote("Suggestion filled in. Accept it, or move the numbers first.");
                     }}
                   >
                     Suggest a placement
@@ -165,91 +235,112 @@ export function CharacterCreator({
                   <button type="button" className="btn" onClick={acceptScores}>
                     Accept these scores
                   </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      setPool(null);
+                      setSlots([]);
+                      setArmed(null);
+                      setScoreNote("");
+                    }}
+                  >
+                    Start over
+                  </button>
                 </div>
               </>
-            ) : null}
-            {scoreNote ? <p className="m-0 mt-1 text-[var(--gold)]">{scoreNote}</p> : null}
-            <p className="m-0 mt-1 text-[var(--ink-dim)]">Accepting also marks {saves} saving throws.</p>
+            ) : (
+              <div className="pick-grid">
+                <button type="button" className="pick-card" onClick={() => openPool(standardArray())}>
+                  <span className="pick-kicker">Array</span>
+                  <span>Use the standard array</span>
+                  <span className="pick-note">15, 14, 13, 12, 10, 8. You place each one.</span>
+                </button>
+                <button type="button" className="pick-card" onClick={() => openPool(rollAbilitySet(() => Math.random()))}>
+                  <span className="pick-kicker">Dice</span>
+                  <span>Roll 4d6, drop the lowest</span>
+                  <span className="pick-note">Six scores. You place each one.</span>
+                </button>
+                <button type="button" className="pick-card" onClick={keepDefaults}>
+                  <span className="pick-kicker">Plain</span>
+                  <span>Keep every score at 10</span>
+                  <span className="pick-note">Marks {saves} saving throws and leaves the numbers.</span>
+                </button>
+              </div>
+            )}
+            {scoreNote ? <p className="step-note">{scoreNote}</p> : null}
+            {pool ? <p className="guide-done">Accepting also marks {saves} saving throws.</p> : null}
           </>
-        )}
-      </div>
+        )
+      ) : null}
 
-      <div className="mt-3">
-        <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Skills</div>
-        {skillsDone ? (
-          <p className="m-0 mt-1">Skill proficiencies saved{skills.length ? `: ${skills.join(", ")}` : ""}.</p>
+      {current.id === "skills" ? (
+        skillsDone ? (
+          <p className="guide-done">Skill proficiencies saved{skills.length ? `: ${skills.join(", ")}` : ""}.</p>
         ) : (
           <>
-            <p className="m-0 mt-1">
+            <p className="step-help">
               Choose {kit.skillCount}
               {kit.skills.length === 0 ? " skills. A bard may choose any skill." : ` from the ${classDef.name} list.`} {skills.length} of {kit.skillCount} selected.
             </p>
-            <div className="choice-options mt-2 max-h-48 border border-[var(--hairline)] p-2">
+            <div className="chip-row">
               {skillOptions.map((name) => {
                 const checked = skills.some((item) => item.toLowerCase() === name.toLowerCase());
                 return (
-                  <label key={name} className="choice-option flex items-center gap-2 py-1 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={!checked && skills.length >= kit.skillCount}
-                      onChange={() => toggleSkill(name)}
-                    />
-                    <span>{name}</span>
-                  </label>
+                  <button
+                    key={name}
+                    type="button"
+                    className="pick-chip"
+                    aria-pressed={checked}
+                    disabled={!checked && skills.length >= kit.skillCount}
+                    onClick={() => toggleSkill(name)}
+                  >
+                    {name}
+                  </button>
                 );
               })}
             </div>
-            <button
-              type="button"
-              className="btn mt-2"
-              onClick={() => {
-                if (skills.length !== kit.skillCount) return;
-                onPatch((draft) => {
-                  draft.skills = applySkillProficiencies(draft.skills, skills);
-                });
-                setSkillsDone(true);
-              }}
-            >
-              Save skill proficiencies
-            </button>
-            {skills.length !== kit.skillCount ? (
-              <p className="m-0 mt-1 text-[var(--ink-dim)]">Pick {kit.skillCount} before saving.</p>
-            ) : null}
-          </>
-        )}
-      </div>
-
-      <div className="mt-3">
-        <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Languages</div>
-        {langsDone ? (
-          <p className="m-0 mt-1">Languages saved. Common stays on the sheet.</p>
-        ) : (
-          <>
-            <p className="m-0 mt-1">
-              Common is already on the sheet. This checkout has no background list, so a background can be added later as a trait. Type any languages it grants.
-              {kit.languages.length ? ` ${classDef.name} also grants ${kit.languages.join(" and ")}.` : ""}
-            </p>
-            {kit.languages.map((name) => (
-              <label key={name} className="mt-2 flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={langs.some((item) => item.toLowerCase() === name.toLowerCase())} onChange={() => toggleLang(name)} />
-                <span>{name}</span>
-              </label>
-            ))}
-            <div className="mt-2 flex flex-wrap gap-2">
-              <select
-                className="bg-[var(--bg-raised)] border border-[var(--hairline)] px-2 py-1 text-sm"
-                aria-label="Language from the SRD list"
-                value=""
-                onChange={(event) => {
-                  if (event.target.value) toggleLang(event.target.value);
+            <div className="step-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  if (skills.length !== kit.skillCount) return;
+                  onPatch((draft) => {
+                    draft.skills = applySkillProficiencies(draft.skills, skills);
+                  });
+                  setSkillsDone(true);
+                  advance();
                 }}
               >
-                <option value="">Add a language from the list</option>
-                {LANGUAGE_LIST.filter((name) => name !== "Common").map((name) => (
-                  <option key={name} value={name}>{name}</option>
-                ))}
-              </select>
+                Save skill proficiencies
+              </button>
+            </div>
+            {skills.length !== kit.skillCount ? <p className="guide-done">Pick {kit.skillCount} before saving.</p> : null}
+          </>
+        )
+      ) : null}
+
+      {current.id === "languages" ? (
+        langsDone ? (
+          <p className="guide-done">Languages saved. Common stays on the sheet.</p>
+        ) : (
+          <>
+            <p className="step-help">
+              Common is already on the sheet. This checkout has no background list, so a background can be added later as a trait.
+              {kit.languages.length ? ` ${classDef.name} also grants ${kit.languages.join(" and ")}.` : " Add any other languages this character knows."}
+            </p>
+            <div className="chip-row">
+              {languageChoices.map((name) => {
+                const checked = langs.some((item) => item.toLowerCase() === name.toLowerCase());
+                return (
+                  <button key={name} type="button" className="pick-chip" aria-pressed={checked} onClick={() => toggleLang(name)}>
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="step-actions">
               <input
                 className="spell-name min-w-[12rem] flex-1"
                 aria-label="Type a language"
@@ -270,105 +361,147 @@ export function CharacterCreator({
                 Add typed language
               </button>
             </div>
-            {langs.length ? <p className="m-0 mt-1">Will add: {langs.join(", ")}.</p> : null}
-            <button
-              type="button"
-              className="btn mt-2"
-              onClick={() => {
-                onPatch((draft) => {
-                  draft.languages = applyLanguages(draft.languages || [], langs);
-                });
-                setLangsDone(true);
-              }}
-            >
-              Save languages
-            </button>
-          </>
-        )}
-      </div>
-
-      <div className="mt-3">
-        <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Level 1 features</div>
-        {featuresDone ? (
-          <p className="m-0 mt-1">Level 1 features are in the trait list. Subclass comes later. The pickers below are the choices those features ask for.</p>
-        ) : (
-          <>
-            <p className="m-0 mt-1">
-              {levelOneFeatureNotes(classDef).map((feature) => feature.title).join(", ")}. Each one is a short reminder in traits. A subclass is not level 1.
-            </p>
-            <button
-              type="button"
-              className="btn mt-2"
-              onClick={() => {
-                const notes = levelOneFeatureNotes(classDef);
-                onPatch((draft) => {
-                  draft.traits = mergeLevelOneTraits(draft.traits || [], notes);
-                  const granted = notes
-                    .map((feature) => feature.title)
-                    .filter((title) => kit.languages.some((lang) => lang.toLowerCase() === title.toLowerCase()));
-                  if (granted.length) draft.languages = applyLanguages(draft.languages || [], granted);
-                });
-                setFeaturesDone(true);
-              }}
-            >
-              Write level 1 features
-            </button>
-          </>
-        )}
-      </div>
-
-      <div className="mt-3">
-        <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Starting equipment</div>
-        {gearDone ? (
-          <p className="m-0 mt-1">Starting equipment saved ({gearDone}). Weapons from that package are attacks, and those weapons and armor are equipped. The other option was not added.</p>
-        ) : (
-          <>
-            <p className="m-0 mt-1">
-              Choose one SRD package. A gear package adds those items and its own GP. A GP option sets gold and adds no items. You do not get both.
-              {scoresDone ? "" : " Set ability scores first so a weapon attack uses the right ability."}
-            </p>
-            <div className="mt-2 flex flex-col gap-2">
-              {kit.options.map((option) => (
-                <PackageButton
-                  key={option.id}
-                  option={option}
-                  disabled={!scoresDone}
-                  onChoose={() => {
-                    onPatch((draft) => {
-                      const prof = Number(draft.vitals.prof);
-                      const result = applyStartingPackage(option, draft.abilities, Number.isFinite(prof) ? prof : 2);
-                      draft.gear = result.gear;
-                      draft.attacks = result.attacks;
-                      draft.vitals.gold = result.gold;
-                    });
-                    setGearDone(option.id);
-                  }}
-                />
-              ))}
+            {langs.length ? <p className="guide-done">Will add: {langs.join(", ")}.</p> : null}
+            <div className="step-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  onPatch((draft) => {
+                    draft.languages = applyLanguages(draft.languages || [], langs);
+                  });
+                  setLangsDone(true);
+                  advance();
+                }}
+              >
+                Save languages
+              </button>
             </div>
           </>
-        )}
-      </div>
+        )
+      ) : null}
+
+      {current.id === "features" ? (
+        featuresDone ? (
+          <p className="guide-done">Level 1 features are on the sheet.</p>
+        ) : (
+          <>
+            <p className="step-help">Each feature is written into traits. A subclass is not level 1.</p>
+            <div className="pick-grid">
+              {levelOneFeatureNotes(classDef).map((feature) => (
+                <div key={feature.title} className="pick-card is-static">
+                  <span>{feature.title}</span>
+                  {feature.body ? <span className="pick-note">{feature.body}</span> : null}
+                </div>
+              ))}
+            </div>
+            <div className="step-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  const notes = levelOneFeatureNotes(classDef);
+                  onPatch((draft) => {
+                    draft.traits = mergeLevelOneTraits(draft.traits || [], notes);
+                    const granted = notes
+                      .map((feature) => feature.title)
+                      .filter((title) => kit.languages.some((lang) => lang.toLowerCase() === title.toLowerCase()));
+                    if (granted.length) draft.languages = applyLanguages(draft.languages || [], granted);
+                  });
+                  setFeaturesDone(true);
+                  advance();
+                }}
+              >
+                Write level 1 features
+              </button>
+            </div>
+          </>
+        )
+      ) : null}
+
+      {current.id === "gear" ? (
+        <>
+          <p className="step-help">
+            Choose one SRD package. A gear package adds those items and its own GP. A GP option sets gold and adds no items. You do not get both.
+            {scoresDone ? "" : " Set ability scores first so a weapon attack uses the right ability."}
+          </p>
+          <div className="pick-grid">
+            {kit.options.map((option) => (
+              <PackageCard
+                key={option.id}
+                option={option}
+                selected={gearDone === option.id}
+                disabled={!scoresDone}
+                onChoose={() => {
+                  onPatch((draft) => {
+                    const prof = Number(draft.vitals.prof);
+                    const result = applyStartingPackage(option, draft.abilities, Number.isFinite(prof) ? prof : 2);
+                    draft.gear = result.gear;
+                    draft.attacks = result.attacks;
+                    draft.vitals.gold = result.gold;
+                  });
+                  setGearDone(option.id);
+                }}
+              />
+            ))}
+          </div>
+          {gearDone ? (
+            <p className="guide-done">Starting equipment saved ({gearDone}). Weapons from that package are attacks, and those weapons and armor are equipped. The other option was not added.</p>
+          ) : null}
+        </>
+      ) : null}
+
+      {finished ? (
+        <div className="step-actions">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setContinued(true);
+              onComplete?.();
+            }}
+          >
+            Continue to hit points
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function PackageButton({
+function attackNames(option: StartingOption): string[] {
+  const abilities = ABILITY_ORDER.map((key) => ({ key, score: 10 }));
+  const names: string[] = [];
+  for (const entry of option.items) {
+    const attack = attackForWeapon(entry.name, abilities, 2);
+    if (!attack) continue;
+    if (names.some((name) => name.toLowerCase() === attack.name.toLowerCase())) continue;
+    names.push(attack.name);
+  }
+  return names;
+}
+
+function PackageCard({
   option,
+  selected,
   disabled,
   onChoose,
 }: {
   option: StartingOption;
+  selected: boolean;
   disabled: boolean;
   onChoose: () => void;
 }) {
-  const kind = option.items.length === 0 ? "GP only" : "Gear package";
+  const weapons = attackNames(option);
+  const goldOnly = option.items.length === 0;
   return (
-    <div>
-      <button type="button" className="btn" disabled={disabled} onClick={onChoose}>
-        {kind} {option.id}: {option.label}
-      </button>
-      {option.note ? <p className="m-0 mt-1 text-[var(--ink-dim)]">{option.note}</p> : null}
-    </div>
+    <button type="button" className={`pick-card${selected ? " is-selected" : ""}`} aria-pressed={selected} disabled={disabled} onClick={onChoose}>
+      <span className="pick-kicker">{goldOnly ? "Gold" : "Package"} {option.id}</span>
+      <span>{option.label}</span>
+      <span className="pick-note">
+        {weapons.length ? `Attacks: ${weapons.join(", ")}.` : "No weapon attacks."}
+        {option.note ? ` ${option.note}` : ""}
+      </span>
+    </button>
   );
 }
