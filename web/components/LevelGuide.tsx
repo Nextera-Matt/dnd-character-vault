@@ -13,6 +13,7 @@ import {
   choiceGaps,
   choiceOptions,
   choiceSummary,
+  ABILITY_LABEL,
   classById,
   classCatalog,
   countedSpells,
@@ -45,6 +46,8 @@ import {
   type ChoiceOption,
   type ClassDef,
 } from "@/lib/classes";
+import { CharacterCreator } from "@/components/CharacterCreator";
+import { sheetNeedsCreation } from "@/lib/creation";
 import { abilityScore, characterLevel, detectSheetClass, fmtMod, mod, normalizeSlots, rollDie } from "@/lib/sheet";
 import type { CharacterData, SpellCard } from "@/lib/types";
 
@@ -205,6 +208,7 @@ function SpellAdder({
       <p className="m-0 mt-1">
         {classDef.name} table: {need}. Counting now: {counted.length}
         {counted.length ? ` (${counted.map((card) => card.name).join(", ")})` : ""}.
+        {classDef.spellcastingAbility ? ` Spell attacks use ${ABILITY_LABEL[classDef.spellcastingAbility]}.` : ""}
         {classDef.id === "sorcerer" && kind === "cantrip" ? " Mage Hand, Toll the Dead, and Prestidigitation do not count." : ""}
         {classDef.id === "sorcerer" && kind === "prepared" ? " Shield, Detect Magic, and Darkness do not count." : ""}
       </p>
@@ -296,8 +300,8 @@ export function ClassChoicePanel({
                     }
                   });
                   const existing = characterLevel(data);
-                  const blank = (data.charName || "") === "New Character" && (data.cantrips || []).length === 0 && (data.prepared || []).length === 0;
-                  if (existing == null || (blank && (existing == null || existing <= 1))) onBeginLevelOne();
+                  const blank = sheetNeedsCreation(data);
+                  if (blank && (existing == null || existing <= 1)) onBeginLevelOne();
                 }}
               >
                 {entry.name}
@@ -452,6 +456,7 @@ export function LevelGuide({
   const recordedIncrease = asiRecordedAt(choices, to);
   const increasePrompt = abilityIncreasePrompt(choices, to);
   const leavingIncrease = asiRecordedAt(choices, from);
+  const [creating] = useState(() => from < 1 && sheetNeedsCreation(data));
 
   function takeIncrease(increase: AbilityIncrease) {
     if (asiLock.current) return;
@@ -511,8 +516,10 @@ export function LevelGuide({
         {down ? `What to remove from level ${from}` : `What you gain at level ${to}`}
       </h2>
       <p className="m-0 text-[var(--ink-dim)]">
-        {def.name}, from level {from || "a new sheet"}. Nothing else on the sheet changes until you accept it.
+        {def.name}. Hit die d{def.hitDie}. Primary ability: {def.primaryAbilityText}. {down ? `Checking the step down from level ${from}.` : `From level ${from || "a new sheet"}.`} Nothing else on the sheet changes until you accept it.
       </p>
+
+      {creating ? <CharacterCreator data={data} classDef={def} onPatch={onPatch} /> : null}
 
       <div className="mt-3">
         <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Hit points</div>

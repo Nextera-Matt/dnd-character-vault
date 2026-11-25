@@ -260,29 +260,35 @@ export function asiKind(def: ClassDef, level: number): "asi" | "epic" | null {
   return null;
 }
 
+export const ABILITY_LABEL: Record<AbilityKey, string> = {
+  STR: "Strength",
+  DEX: "Dexterity",
+  CON: "Constitution",
+  INT: "Intelligence",
+  WIS: "Wisdom",
+  CHA: "Charisma",
+};
+
 export function suggestAsi(
   classId: string,
   primaries: AbilityKey[],
   abilities: { key: string; score: number }[],
 ): { first: AbilityKey; second: AbilityKey; reason: string } | null {
+  const def = classById(classId);
+  const labels = def?.primaryAbilityText || primaries.map((key) => ABILITY_LABEL[key]).filter(Boolean).join(" or ");
+  const className = def?.name || classId;
   const score = (key: string) => abilityScore(abilities, key);
-  if (classId === "sorcerer") {
-    return {
-      first: "CON",
-      second: "CHA",
-      reason: "Suggested for a sorcerer: +1 Constitution and +1 Charisma. Accept it only if you want that split.",
-    };
-  }
-  const con = score("CON");
-  const odd = primaries.find((key) => key !== "CON" && score(key) % 2 === 1);
-  if (odd && con % 2 === 1) {
-    return {
-      first: "CON",
-      second: odd,
-      reason: `${odd} and Constitution are both odd, so +1 to each raises both modifiers.`,
-    };
-  }
-  return null;
+  const others = primaries.filter((key) => key !== "CON");
+  if (others.length === 0 || !labels) return null;
+  const odd = others.find((key) => score(key) % 2 === 1);
+  const focus = odd && score("CON") % 2 === 1
+    ? odd
+    : [...others].sort((a, b) => score(b) - score(a) || primaries.indexOf(a) - primaries.indexOf(b))[0];
+  return {
+    first: "CON",
+    second: focus,
+    reason: `Suggested for a ${className}: +1 Constitution and +1 ${ABILITY_LABEL[focus]}. Primary ability: ${labels}. Accept it only if you want that split.`,
+  };
 }
 
 const ABILITY_INCREASE_KEY = "abilityScores";
