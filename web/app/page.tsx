@@ -62,10 +62,8 @@ export default function LoginPage() {
           <ThemeSwitcher />
         </div>
         <div className="surface w-full max-w-[420px] p-10">
-          <h1 className="font-[family-name:var(--font-cinzel)] text-3xl text-center text-[var(--gold)] mb-2">
-            <span className="gold-flow">Character Vault</span>
-          </h1>
-          <p className="text-center italic text-[var(--ink-dim)] mb-8 text-[0.95rem]">
+          <h1 className="text-2xl text-center font-semibold mb-2">Character Vault</h1>
+          <p className="text-center text-[var(--ink-dim)] mb-8">
             {tab === "signup"
               ? "New account? You need a signup code to get in."
               : "Welcome back — sign in with your name and password."}
@@ -73,14 +71,14 @@ export default function LoginPage() {
           <div className="flex border border-[var(--hairline)] mb-8">
             <button
               type="button"
-              className={`flex-1 py-2 font-[family-name:var(--font-cinzel)] text-xs tracking-[0.08em] uppercase ${tab === "signup" ? "bg-[var(--gold-dim)] text-[var(--bg)]" : "text-[var(--ink-dim)]"}`}
+              className={`flex-1 py-2 text-sm ${tab === "signup" ? "bg-[var(--gold)] text-[#1a120c]" : "text-[var(--ink-dim)]"}`}
               onClick={() => setTab("signup")}
             >
               Sign Up
             </button>
             <button
               type="button"
-              className={`flex-1 py-2 font-[family-name:var(--font-cinzel)] text-xs tracking-[0.08em] uppercase ${tab === "login" ? "bg-[var(--gold-dim)] text-[var(--bg)]" : "text-[var(--ink-dim)]"}`}
+              className={`flex-1 py-2 text-sm ${tab === "login" ? "bg-[var(--gold)] text-[#1a120c]" : "text-[var(--ink-dim)]"}`}
               onClick={() => setTab("login")}
             >
               Log In

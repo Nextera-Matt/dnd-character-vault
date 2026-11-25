@@ -21,32 +21,41 @@ export function TopBar({ name, isSiteAdmin, backHref, backLabel }: Props) {
   }
 
   return (
-    <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] bg-[color-mix(in_srgb,var(--bg)_88%,transparent)] px-5 py-3 backdrop-blur-md">
-      <Link href="/vault/" className="font-[family-name:var(--font-cinzel)] text-sm tracking-[0.08em] uppercase text-[var(--gold)]">
+    <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] bg-[var(--bg)] px-4 py-2">
+      <Link href="/vault/" className="font-semibold tracking-tight">
         Character Vault
       </Link>
-      <div className="flex flex-wrap items-center gap-3 text-sm text-[var(--ink-dim)]">
-        {name ? <span>{name}</span> : null}
-        <ThemeSwitcher />
+      <div className="flex flex-wrap items-center gap-2">
         {backHref ? (
           <Link href={backHref} className="btn">
             {backLabel || "Back"}
           </Link>
         ) : null}
-        <Link href="/compendium/" className="btn">
-          Compendium
-        </Link>
-        <Link href="/glossary/" className="btn">
-          Glossary
-        </Link>
-        {isSiteAdmin ? (
-          <Link href="/admin/" className="btn">
-            Site Admin
-          </Link>
-        ) : null}
-        <button type="button" className="btn" onClick={() => void logout()}>
-          Sign out
-        </button>
+        <details className="relative">
+          <summary className="btn cursor-pointer list-none">Reference</summary>
+          <div className="menu-panel">
+            <Link href="/compendium/" className="btn">
+              Compendium
+            </Link>
+            <Link href="/glossary/" className="btn">
+              Glossary
+            </Link>
+          </div>
+        </details>
+        <details className="relative">
+          <summary className="btn cursor-pointer list-none">{name || "Account"}</summary>
+          <div className="menu-panel">
+            <ThemeSwitcher />
+            {isSiteAdmin ? (
+              <Link href="/admin/" className="btn">
+                Site admin
+              </Link>
+            ) : null}
+            <button type="button" className="btn" onClick={() => void logout()}>
+              Sign out
+            </button>
+          </div>
+        </details>
       </div>
     </header>
   );

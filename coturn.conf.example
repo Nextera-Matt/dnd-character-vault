@@ -1,0 +1,19 @@
+# The D&D app and coturn both stay on the France VPS, not the Canada
+# dedicated server. Relaying media from Beauharnois is a laggy phone
+# call for players in the UK.
+#
+# Set external-ip to the France VPS public address, for example:
+# external-ip=203.0.113.10
+#
+# static-auth-secret must match TURN_SECRET in the app's .env.
+
+use-auth-secret
+static-auth-secret=change-me
+realm=dnd.matthodges.uk
+listening-port=3478
+min-port=49160
+max-port=49200
+fingerprint
+
+# UDP 3478 and UDP 49160-49200 must be open on the firewall.
+# nginx does not proxy them.

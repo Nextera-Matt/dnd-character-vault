@@ -64,9 +64,7 @@ export const WEAVE_PALETTES: Record<string, WeavePalette> = {
 };
 
 export function paletteForTheme(theme: ThemeId): WeavePalette {
-  if (theme === "scriptorium") return WEAVE_PALETTES.scriptorium;
-  if (theme === "moonwell") return WEAVE_PALETTES.moonwell;
-  if (theme === "wartable") return WEAVE_PALETTES.wartable;
+  if (theme === "vellum") return WEAVE_PALETTES.scriptorium;
   return WEAVE_PALETTES[""];
 }
 

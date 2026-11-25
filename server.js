@@ -10,6 +10,7 @@ const db = require('./db');
 const defaultTemplate = require('./default-template');
 const { mergeCharacterData, parseStoredCharacter, plainText } = require('./character-data');
 const { subscribe, publish } = require('./session-live');
+const { registerTableRoutes } = require('./table-routes');
 
 const app = express();
 // Behind nginx in production — without this, express-rate-limit (and req.ip
@@ -140,16 +141,23 @@ function maybeSnapshot(characterId, previousData) {
 // Friend-group dice can come in bursts (advantage, damage, a handful of attacks).
 // Cap announcements per player so a stuck client cannot fill the log.
 const rollWindows = new Map();
-function allowRoll(userId) {
+const chatWindows = new Map();
+function allowBurst(windows, userId, limit) {
   const now = Date.now();
-  const recent = (rollWindows.get(userId) || []).filter((t) => now - t < 60_000);
-  if (recent.length >= 60) {
-    rollWindows.set(userId, recent);
+  const recent = (windows.get(userId) || []).filter((t) => now - t < 60_000);
+  if (recent.length >= limit) {
+    windows.set(userId, recent);
     return false;
   }
   recent.push(now);
-  rollWindows.set(userId, recent);
+  windows.set(userId, recent);
   return true;
+}
+function allowRoll(userId) {
+  return allowBurst(rollWindows, userId, 60);
+}
+function allowChat(userId) {
+  return allowBurst(chatWindows, userId, 40);
 }
 
 function boundedInt(value, min, max) {
@@ -682,6 +690,68 @@ app.post('/api/sessions/:id/rolls', requireAuth, (req, res) => {
   res.json({ roll });
 });
 
+app.delete('/api/sessions/:id/rolls', requireAuth, (req, res) => {
+  const sessionId = req.params.id;
+  if (!isMember(sessionId, req.user.id)) return res.status(404).json({ error: 'Session not found.' });
+  if (!isSessionAdmin(sessionId, req.user.id)) return res.status(403).json({ error: 'Only the GM can clear the dice log.' });
+  const removed = db.prepare('DELETE FROM session_rolls WHERE session_id = ?').run(sessionId);
+  publish(sessionId, { type: 'rolls-cleared' });
+  res.json({ ok: true, removed: removed.changes });
+});
+
+app.get('/api/sessions/:id/messages', requireAuth, (req, res) => {
+  const sessionId = req.params.id;
+  if (!isMember(sessionId, req.user.id)) return res.status(404).json({ error: 'Session not found.' });
+  const messages = db.prepare(`
+    SELECT m.id, m.user_id AS userId, u.display_name AS displayName, m.body, m.created_at AS createdAt
+    FROM session_messages m
+    JOIN users u ON u.id = m.user_id
+    WHERE m.session_id = ?
+    ORDER BY m.id DESC
+    LIMIT 80
+  `).all(sessionId);
+  res.json({ messages: messages.reverse() });
+});
+
+app.post('/api/sessions/:id/messages', requireAuth, (req, res) => {
+  const sessionId = req.params.id;
+  if (!isMember(sessionId, req.user.id)) return res.status(404).json({ error: 'Session not found.' });
+  if (!allowChat(req.user.id)) return res.status(429).json({ error: 'Too many messages. Wait a moment.' });
+
+  const text = plainText(typeof req.body?.body === 'string' ? req.body.body : '', 500);
+  if (!text) return res.status(400).json({ error: 'Write a message first.' });
+
+  const info = db.prepare(
+    'INSERT INTO session_messages (session_id, user_id, body) VALUES (?, ?, ?)'
+  ).run(sessionId, req.user.id, text);
+  db.prepare(`
+    DELETE FROM session_messages
+    WHERE session_id = ? AND id NOT IN (
+      SELECT id FROM session_messages WHERE session_id = ? ORDER BY id DESC LIMIT 400
+    )
+  `).run(sessionId, sessionId);
+
+  const message = db.prepare(`
+    SELECT m.id, m.user_id AS userId, u.display_name AS displayName, m.body, m.created_at AS createdAt
+    FROM session_messages m
+    JOIN users u ON u.id = m.user_id
+    WHERE m.id = ?
+  `).get(info.lastInsertRowid);
+  if (!message) return res.status(500).json({ error: 'Message was not saved.' });
+
+  publish(sessionId, { type: 'chat', message });
+  res.json({ message });
+});
+
+app.delete('/api/sessions/:id/messages', requireAuth, (req, res) => {
+  const sessionId = req.params.id;
+  if (!isMember(sessionId, req.user.id)) return res.status(404).json({ error: 'Session not found.' });
+  if (!isSessionAdmin(sessionId, req.user.id)) return res.status(403).json({ error: 'Only the GM can clear the chat.' });
+  const removed = db.prepare('DELETE FROM session_messages WHERE session_id = ?').run(sessionId);
+  publish(sessionId, { type: 'chat-cleared' });
+  res.json({ ok: true, removed: removed.changes });
+});
+
 app.get('/api/sessions/:id/events', requireAuth, (req, res) => {
   const sessionId = req.params.id;
   if (!isMember(sessionId, req.user.id)) return res.status(404).json({ error: 'Session not found.' });
@@ -705,6 +775,9 @@ app.get('/api/sessions/:id/events', requireAuth, (req, res) => {
     unsubscribe();
   });
 });
+
+// ---------- Table, handouts, and calls ----------
+registerTableRoutes(app, { requireAuth, isMember, isSessionAdmin, publish, plainText });
 
 // ---------- Static frontend ----------
 // Old bookmarks still use *.html query-string URLs. The Next UI lives at

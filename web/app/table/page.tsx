@@ -1,0 +1,854 @@
+"use client";
+
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { TopBar } from "@/components/TopBar";
+import { CallBar } from "@/components/table/CallBar";
+import { TableLog } from "@/components/table/TableLog";
+import { ApiError, api } from "@/lib/api";
+import {
+  asScene,
+  asToken,
+  type DrawingRecord,
+  type FogRecord,
+  type HandoutRecord,
+  type SceneRecord,
+  type TokenRecord,
+  type ToolId,
+  type WallRecord,
+} from "@/lib/table-types";
+import type { MeUser, SessionCharacter } from "@/lib/types";
+import { visibilityPolygon, type Point } from "@/lib/vision";
+
+const TOOLS: Array<{ id: ToolId; label: string; gm?: boolean }> = [
+  { id: "select", label: "Select" },
+  { id: "pan", label: "Pan" },
+  { id: "measure", label: "Measure" },
+  { id: "ping", label: "Ping" },
+  { id: "pen", label: "Draw" },
+  { id: "erase", label: "Erase" },
+  { id: "fog", label: "Reveal", gm: true },
+  { id: "wall", label: "Wall", gm: true },
+  { id: "door", label: "Door", gm: true },
+];
+
+type Camera = { x: number; y: number; scale: number };
+
+function SceneBar({
+  scene,
+  scenes,
+  isAdmin,
+  toolLabel,
+  onActivate,
+}: {
+  scene: SceneRecord | null;
+  scenes: Array<{ id: number; name: string; active: boolean }>;
+  isAdmin: boolean;
+  toolLabel: string;
+  onActivate: (id: number) => void;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <strong>{scene?.name || "No map yet"}</strong>
+      {isAdmin ? (
+        <select className="theme-switch" value={scene?.id ?? ""} onChange={(event) => onActivate(Number(event.target.value))}>
+          {scenes.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      <span className="text-sm text-[var(--ink-dim)]">{toolLabel}</span>
+    </div>
+  );
+}
+
+function TableInner() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const sessionId = params.get("id");
+  const [me, setMe] = useState<MeUser | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [scenes, setScenes] = useState<Array<{ id: number; name: string; active: boolean }>>([]);
+  const [scene, setScene] = useState<SceneRecord | null>(null);
+  const [tokens, setTokens] = useState<TokenRecord[]>([]);
+  const [walls, setWalls] = useState<WallRecord[]>([]);
+  const [drawings, setDrawings] = useState<DrawingRecord[]>([]);
+  const [fog, setFog] = useState<FogRecord[]>([]);
+  const [handouts, setHandouts] = useState<HandoutRecord[]>([]);
+  const [party, setParty] = useState<SessionCharacter[]>([]);
+  const [tool, setTool] = useState<ToolId>("select");
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState<number | null>(null);
+  const [status, setStatus] = useState("");
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const camera = useRef<Camera>({ x: 40, y: 40, scale: 1 });
+  const drag = useRef<{ id: number; dx: number; dy: number } | null>(null);
+  const pan = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
+  const draft = useRef<Point[]>([]);
+  const measure = useRef<Point[] | null>(null);
+  const pings = useRef<Array<{ x: number; y: number; until: number }>>([]);
+  const images = useRef(new Map<string, HTMLImageElement>());
+  const space = useRef(false);
+  const adminRef = useRef(false);
+  const meRef = useRef<MeUser | null>(null);
+  meRef.current = me;
+  const sceneRef = useRef<SceneRecord | null>(null);
+  const tokensRef = useRef<TokenRecord[]>([]);
+  const wallsRef = useRef<WallRecord[]>([]);
+  adminRef.current = isAdmin;
+  sceneRef.current = scene;
+  tokensRef.current = tokens;
+  wallsRef.current = walls;
+
+  async function load() {
+    if (!sessionId) return;
+    const table = await api<{
+      isAdmin: boolean;
+      scenes: Array<{ id: number; name: string; active: boolean }>;
+      activeScene: Record<string, unknown> | null;
+      tokens: Array<Record<string, unknown>>;
+      walls: WallRecord[];
+      drawings: DrawingRecord[];
+      fogReveals: FogRecord[];
+    }>(`/api/sessions/${sessionId}/table`);
+    setIsAdmin(table.isAdmin);
+    setScenes(table.scenes);
+    setScene(table.activeScene ? asScene(table.activeScene) : null);
+    setTokens((table.tokens || []).map(asToken));
+    setWalls(table.walls || []);
+    setDrawings(table.drawings || []);
+    setFog(table.fogReveals || []);
+    const [notes, chars] = await Promise.all([
+      api<{ handouts: HandoutRecord[] }>(`/api/sessions/${sessionId}/handouts`),
+      api<{ characters: SessionCharacter[] }>(`/api/sessions/${sessionId}/characters`),
+    ]);
+    setHandouts(notes.handouts || []);
+    setParty(chars.characters || []);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ user: MeUser }>("/api/me")
+      .then((data) => {
+        if (!cancelled) setMe(data.user);
+      })
+      .catch(() => router.replace("/"));
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  useEffect(() => {
+    if (!sessionId || !me) return;
+    load().catch((err: unknown) => {
+      setError(err instanceof ApiError ? err.message : "Could not open the table.");
+    });
+  }, [sessionId, me]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    const source = new EventSource(`/api/sessions/${sessionId}/events`);
+    const read = (ev: Event) => {
+      try {
+        return JSON.parse((ev as MessageEvent).data as string) as Record<string, unknown>;
+      } catch (err) {
+        console.error("Could not read a table event", err);
+        return null;
+      }
+    };
+    source.addEventListener("token", (ev) => {
+      const message = read(ev);
+      if (!message || typeof message.token !== "object" || !message.token) return;
+      const token = asToken(message.token as Record<string, unknown>);
+      if (token.layer === "gm" && !adminRef.current) return;
+      setTokens((prev) => {
+        const exists = prev.some((item) => item.id === token.id);
+        return exists ? prev.map((item) => (item.id === token.id ? token : item)) : [...prev, token];
+      });
+    });
+    source.addEventListener("token-removed", (ev) => {
+      const message = read(ev);
+      const id = Number(message?.tokenId);
+      if (!Number.isFinite(id)) return;
+      setTokens((prev) => prev.filter((item) => item.id !== id));
+    });
+    source.addEventListener("wall", (ev) => {
+      const message = read(ev);
+      const wall = message?.wall as WallRecord | undefined;
+      if (!wall) return;
+      setWalls((prev) => (prev.some((item) => item.id === wall.id) ? prev.map((item) => (item.id === wall.id ? wall : item)) : [...prev, wall]));
+    });
+    source.addEventListener("wall-removed", (ev) => {
+      const id = Number(read(ev)?.wallId);
+      setWalls((prev) => prev.filter((item) => item.id !== id));
+    });
+    source.addEventListener("drawing", (ev) => {
+      const drawing = read(ev)?.drawing as DrawingRecord | undefined;
+      if (!drawing) return;
+      if (drawing.layer === "gm" && !adminRef.current) return;
+      setDrawings((prev) => (prev.some((item) => item.id === drawing.id) ? prev : [...prev, drawing]));
+    });
+    source.addEventListener("drawing-removed", (ev) => {
+      const id = Number(read(ev)?.drawingId);
+      setDrawings((prev) => prev.filter((item) => item.id !== id));
+    });
+    source.addEventListener("fog", (ev) => {
+      const reveal = read(ev)?.fog as FogRecord | undefined;
+      if (!reveal) return;
+      setFog((prev) => (prev.some((item) => item.id === reveal.id) ? prev : [...prev, reveal]));
+    });
+    source.addEventListener("fog-removed", (ev) => {
+      const id = Number(read(ev)?.fogId);
+      setFog((prev) => prev.filter((item) => item.id !== id));
+    });
+    source.addEventListener("ping", (ev) => {
+      const ping = read(ev)?.ping as { x?: number; y?: number } | undefined;
+      if (!ping || typeof ping.x !== "number" || typeof ping.y !== "number") return;
+      pings.current.push({ x: ping.x, y: ping.y, until: performance.now() + 2500 });
+    });
+    source.addEventListener("scene", () => {
+      void load().catch((err: unknown) => console.error("Could not refresh the scene", err));
+    });
+    source.addEventListener("character", (ev) => {
+      const message = read(ev);
+      const character = message?.character as SessionCharacter | undefined;
+      if (!character || typeof character.id !== "number") return;
+      setParty((prev) => {
+        const mine = prev.find((item) => item.id === character.id);
+        const next = { ...character, isOwner: mine?.isOwner ?? character.ownerId === meRef.current?.id };
+        return prev.some((item) => item.id === character.id)
+          ? prev.map((item) => (item.id === character.id ? { ...item, ...next } : item))
+          : [next, ...prev];
+      });
+    });
+    source.addEventListener("handout-changed", () => {
+      api<{ handouts: HandoutRecord[] }>(`/api/sessions/${sessionId}/handouts`)
+        .then((notes) => setHandouts(notes.handouts || []))
+        .catch((err: unknown) => console.error("Could not refresh handouts", err));
+    });
+    return () => source.close();
+  }, [sessionId]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let frame = 0;
+    const draw = () => {
+      const parent = canvas.parentElement;
+      const width = parent?.clientWidth ?? 800;
+      const height = parent?.clientHeight ?? 600;
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      const cam = camera.current;
+      const current = sceneRef.current;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = "#0e0d0b";
+      ctx.fillRect(0, 0, width, height);
+      ctx.setTransform(cam.scale, 0, 0, cam.scale, cam.x, cam.y);
+      const map = current?.mapUrl ? imageFor(current.mapUrl) : null;
+      if (map?.complete && map.naturalWidth) ctx.drawImage(map, 0, 0);
+      const grid = current?.gridSize ?? 70;
+      const ox = current?.gridOffsetX ?? 0;
+      const oy = current?.gridOffsetY ?? 0;
+      const bounds = map?.naturalWidth ? { w: map.naturalWidth, h: map.naturalHeight } : { w: 2400, h: 1600 };
+      ctx.strokeStyle = "rgba(212,160,84,0.28)";
+      ctx.lineWidth = 1 / cam.scale;
+      ctx.beginPath();
+      for (let x = ox % grid; x < bounds.w; x += grid) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, bounds.h);
+      }
+      for (let y = oy % grid; y < bounds.h; y += grid) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(bounds.w, y);
+      }
+      ctx.stroke();
+      for (const drawing of drawings) strokePoints(ctx, drawing.points, drawing.color, drawing.width / cam.scale);
+      for (const wall of wallsRef.current) {
+        ctx.beginPath();
+        ctx.moveTo(wall.x1, wall.y1);
+        ctx.lineTo(wall.x2, wall.y2);
+        ctx.strokeStyle = wall.door ? (wall.open ? "#8faf72" : "#d4a054") : "#f4f0e8";
+        ctx.lineWidth = (wall.door ? 3 : 2) / cam.scale;
+        ctx.stroke();
+      }
+      for (const token of tokensRef.current) drawToken(ctx, token, grid, images.current, token.id === selected);
+      if (draft.current.length) strokePoints(ctx, draft.current, "#d4654f", 2 / cam.scale);
+      if (measure.current && measure.current.length === 2) {
+        strokePoints(ctx, measure.current, "#8faf72", 2 / cam.scale);
+        const [a, b] = measure.current;
+        const squares = Math.hypot(b[0] - a[0], b[1] - a[1]) / grid;
+        ctx.fillStyle = "#f4f0e8";
+        ctx.font = `${14 / cam.scale}px sans-serif`;
+        ctx.fillText(`${squares.toFixed(1)} sq · ${Math.round(squares * 5)} ft`, b[0] + 8, b[1]);
+      }
+      const now = performance.now();
+      pings.current = pings.current.filter((ping) => ping.until > now);
+      for (const ping of pings.current) {
+        ctx.beginPath();
+        ctx.arc(ping.x, ping.y, 18 / cam.scale, 0, Math.PI * 2);
+        ctx.strokeStyle = "#d4654f";
+        ctx.lineWidth = 3 / cam.scale;
+        ctx.stroke();
+      }
+      if (current?.lighting === "dark" && !adminRef.current) {
+        const mask = document.createElement("canvas");
+        mask.width = width;
+        mask.height = height;
+        const mctx = mask.getContext("2d");
+        if (mctx) {
+          mctx.setTransform(cam.scale, 0, 0, cam.scale, cam.x, cam.y);
+          mctx.fillStyle = "rgba(0,0,0,0.94)";
+          mctx.fillRect(-5000, -5000, 20000, 20000);
+          mctx.globalCompositeOperation = "destination-out";
+          mctx.fillStyle = "#000";
+          for (const reveal of fog) fillPoly(mctx, reveal.polygon);
+          for (const token of tokensRef.current) {
+            if (token.ownerUserId !== me?.id) continue;
+            const radius = (token.vision === "none" ? token.lightBright || token.lightDim : token.visionRadius) * grid;
+            if (radius <= 0) continue;
+            fillPoly(mctx, visibilityPolygon(token.x, token.y, radius, wallsRef.current));
+          }
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(mask, 0, 0);
+        }
+      }
+      frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [drawings, fog, me?.id, selected, walls, tokens, scene]);
+
+  function worldPoint(event: { clientX: number; clientY: number; currentTarget: HTMLCanvasElement }): Point {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const cam = camera.current;
+    return [(event.clientX - rect.left - cam.x) / cam.scale, (event.clientY - rect.top - cam.y) / cam.scale];
+  }
+
+  function tokenAt(point: Point): TokenRecord | null {
+    const grid = scene?.gridSize ?? 70;
+    for (let i = tokens.length - 1; i >= 0; i -= 1) {
+      const token = tokens[i];
+      const radius = (token.size * grid) / 2;
+      if (Math.hypot(point[0] - token.x, point[1] - token.y) <= radius) return token;
+    }
+    return null;
+  }
+
+  async function onPointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (!scene) return;
+    const point = worldPoint(event);
+    const panning = tool === "pan" || space.current || event.button === 1;
+    if (panning) {
+      pan.current = { x: event.clientX, y: event.clientY, cx: camera.current.x, cy: camera.current.y };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (tool === "select") {
+      const token = tokenAt(point);
+      setSelected(token?.id ?? null);
+      if (token && (isAdmin || token.ownerUserId === me?.id)) {
+        drag.current = { id: token.id, dx: point[0] - token.x, dy: point[1] - token.y };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
+    if (tool === "measure") {
+      measure.current = [point, point];
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (tool === "erase" && sessionId) {
+      const hit = nearestDrawing(point, drawings, 14 / camera.current.scale);
+      if (hit) {
+        if (!isAdmin && hit.userId !== me?.id) {
+          setError("You can only erase your own lines.");
+          return;
+        }
+        setError("");
+        await api(`/api/sessions/${sessionId}/drawings/${hit.id}`, { method: "DELETE" }).catch((err: unknown) =>
+          setError(err instanceof ApiError ? err.message : "Could not erase that line."),
+        );
+        return;
+      }
+      if (isAdmin) {
+        const wall = nearestWall(point, walls, 14 / camera.current.scale);
+        if (wall) {
+          setError("");
+          await api(`/api/sessions/${sessionId}/walls/${wall.id}`, { method: "DELETE" }).catch((err: unknown) =>
+            setError(err instanceof ApiError ? err.message : "Could not erase that wall."),
+          );
+        }
+      }
+      return;
+    }
+    if (tool === "ping" && sessionId) {
+      await api(`/api/sessions/${sessionId}/ping`, {
+        method: "POST",
+        body: JSON.stringify({ sceneId: scene.id, x: point[0], y: point[1] }),
+      });
+      return;
+    }
+    if (tool === "pen" || tool === "fog" || tool === "wall" || tool === "door") {
+      draft.current = tool === "pen" || tool === "wall" || tool === "door" ? [point, point] : [...draft.current, point];
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+  }
+
+  function onPointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (pan.current) {
+      camera.current.x = pan.current.cx + (event.clientX - pan.current.x);
+      camera.current.y = pan.current.cy + (event.clientY - pan.current.y);
+      return;
+    }
+    const point = worldPoint(event);
+    if (drag.current) {
+      const { id, dx, dy } = drag.current;
+      setTokens((prev) => prev.map((token) => (token.id === id ? { ...token, x: point[0] - dx, y: point[1] - dy } : token)));
+      return;
+    }
+    if (measure.current) measure.current = [measure.current[0], point];
+    if ((tool === "pen" || tool === "wall" || tool === "door") && draft.current.length) {
+      const next = draft.current.slice();
+      next[next.length - 1] = point;
+      if (tool === "pen" && next.length < 2000) next.push(point);
+      draft.current = next;
+    }
+  }
+
+  async function onPointerUp() {
+    pan.current = null;
+    const moved = drag.current;
+    drag.current = null;
+    if (moved && sessionId) {
+      const token = tokensRef.current.find((item) => item.id === moved.id);
+      if (token) {
+        await api(`/api/sessions/${sessionId}/tokens/${token.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ x: token.x, y: token.y }),
+        }).catch((err: unknown) => setError(err instanceof ApiError ? err.message : "Could not move that token."));
+      }
+    }
+    if (tool === "measure") measure.current = null;
+    if (!sessionId || !scene) return;
+    if (tool === "pen" && draft.current.length > 1) {
+      const points = draft.current;
+      draft.current = [];
+      await api(`/api/sessions/${sessionId}/drawings`, {
+        method: "POST",
+        body: JSON.stringify({ sceneId: scene.id, layer: "player", color: "#d4654f", width: 3, points }),
+      }).catch((err: unknown) => setError(err instanceof ApiError ? err.message : "Could not save the drawing."));
+    }
+    if ((tool === "wall" || tool === "door") && draft.current.length >= 2) {
+      const [a, b] = [draft.current[0], draft.current[draft.current.length - 1]];
+      draft.current = [];
+      await api(`/api/sessions/${sessionId}/walls`, {
+        method: "POST",
+        body: JSON.stringify({ sceneId: scene.id, x1: a[0], y1: a[1], x2: b[0], y2: b[1], door: tool === "door", open: false }),
+      }).catch((err: unknown) => setError(err instanceof ApiError ? err.message : "Could not save the wall."));
+    }
+  }
+
+  async function finishFog() {
+    if (!sessionId || !scene || draft.current.length < 3) return;
+    const polygon = draft.current;
+    draft.current = [];
+    await api(`/api/sessions/${sessionId}/fog`, {
+      method: "POST",
+      body: JSON.stringify({ sceneId: scene.id, polygon }),
+    }).catch((err: unknown) => setError(err instanceof ApiError ? err.message : "Could not save the reveal."));
+  }
+
+  async function createScene() {
+    if (!sessionId) return;
+    const name = window.prompt("Scene name", "Map");
+    if (!name) return;
+    await api(`/api/sessions/${sessionId}/scenes`, { method: "POST", body: JSON.stringify({ name }) });
+    await load();
+  }
+
+  async function activate(sceneId: number) {
+    if (!sessionId) return;
+    await api(`/api/sessions/${sessionId}/scenes/${sceneId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ active: true }),
+    });
+    await load();
+  }
+
+  async function uploadMap(file: File) {
+    if (!sessionId || !scene) return;
+    const body = new FormData();
+    body.set("map", file);
+    await api(`/api/sessions/${sessionId}/scenes/${scene.id}/map`, { method: "POST", body });
+    await load();
+  }
+
+  async function addToken(character?: SessionCharacter) {
+    if (!sessionId || !scene) return;
+    const cam = camera.current;
+    const canvas = canvasRef.current;
+    const x = ((canvas?.width ?? 800) / 2 - cam.x) / cam.scale;
+    const y = ((canvas?.height ?? 600) / 2 - cam.y) / cam.scale;
+    await api(`/api/sessions/${sessionId}/tokens`, {
+      method: "POST",
+      body: JSON.stringify({
+        sceneId: scene.id,
+        name: character?.name || me?.displayName || "Token",
+        characterId: character?.id,
+        x,
+        y,
+        size: 1,
+        color: "#d4a054",
+      }),
+    });
+  }
+
+  async function saveToken(patch: Partial<TokenRecord>) {
+    if (!sessionId || selected == null) return;
+    await api(`/api/sessions/${sessionId}/tokens/${selected}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  }
+
+  async function addHandout() {
+    if (!sessionId) return;
+    const title = window.prompt("Handout title");
+    if (!title) return;
+    const body = window.prompt("Handout text") || "";
+    await api(`/api/sessions/${sessionId}/handouts`, {
+      method: "POST",
+      body: JSON.stringify({ title, body, audience: "session" }),
+    });
+    await load();
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
+      if (event.key === " ") space.current = true;
+      if (event.key === "Escape") {
+        setTool("select");
+        draft.current = [];
+      }
+      if (event.key === "Enter" && tool === "fog") void finishFog();
+    };
+    const up = (event: KeyboardEvent) => {
+      if (event.key === " ") space.current = false;
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", up);
+    };
+  }, [tool, scene, sessionId]);
+
+  const chosen = tokens.find((token) => token.id === selected) || null;
+  const visibleTools = TOOLS.filter((item) => !item.gm || isAdmin);
+
+  return (
+    <div className="flex h-screen flex-col">
+      <TopBar name={me?.displayName} isSiteAdmin={me?.isSiteAdmin} backHref={sessionId ? `/session/?id=${sessionId}` : "/vault/"} backLabel="Session" />
+      <div className="border-b border-[var(--hairline)]">
+        {sessionId && me ? (
+          <CallBar sessionId={sessionId} meId={me.id}>
+            <SceneBar scene={scene} scenes={scenes} isAdmin={isAdmin} toolLabel={visibleTools.find((item) => item.id === tool)?.label || ""} onActivate={(id) => void activate(id)} />
+          </CallBar>
+        ) : (
+          <div className="px-3 py-2">
+            <SceneBar scene={scene} scenes={scenes} isAdmin={isAdmin} toolLabel={visibleTools.find((item) => item.id === tool)?.label || ""} onActivate={(id) => void activate(id)} />
+          </div>
+        )}
+      </div>
+      {error ? <p className="px-3 py-1 text-sm text-[var(--danger)]">{error}</p> : null}
+      <div className="flex min-h-0 flex-1">
+        <nav className="flex w-28 flex-col gap-1 border-r border-[var(--hairline)] p-2">
+          {visibleTools.map((item) => (
+            <button key={item.id} type="button" className={`btn ${tool === item.id ? "btn-primary" : ""}`} onClick={() => setTool(item.id)}>
+              {item.label}
+            </button>
+          ))}
+          {tool === "fog" ? (
+            <button type="button" className="btn" onClick={() => void finishFog()}>
+              Close reveal
+            </button>
+          ) : null}
+        </nav>
+        <div className="relative min-w-0 flex-1">
+          <canvas
+            ref={canvasRef}
+            className="h-full w-full touch-none"
+            onPointerDown={(event) => void onPointerDown(event)}
+            onPointerMove={onPointerMove}
+            onPointerUp={() => void onPointerUp()}
+            onDoubleClick={(event) => {
+              const token = tokenAt(worldPoint(event));
+              if (token?.characterId) window.open(`/sheet/?id=${token.characterId}`, "_blank", "noopener");
+            }}
+            onWheel={(event) => {
+              event.preventDefault();
+              const next = Math.min(4, Math.max(0.2, camera.current.scale * (event.deltaY > 0 ? 0.9 : 1.1)));
+              camera.current.scale = next;
+            }}
+          />
+          {!scene ? (
+            <div className="absolute inset-0 flex items-center justify-center">
+              {isAdmin ? (
+                <button type="button" className="btn btn-primary" onClick={() => void createScene()}>
+                  Create a scene
+                </button>
+              ) : (
+                <p className="text-[var(--ink-dim)]">The GM has not opened a map yet.</p>
+              )}
+            </div>
+          ) : null}
+        </div>
+        <aside className="flex w-80 min-h-0 flex-col border-l border-[var(--hairline)]">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+          {isAdmin && scene ? (
+            <div className="flex flex-col gap-2">
+              <button type="button" className="btn" onClick={() => void createScene()}>
+                New scene
+              </button>
+              <label className="btn cursor-pointer">
+                Upload map
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void uploadMap(file).catch((err: unknown) => setError(err instanceof ApiError ? err.message : "Upload failed."));
+                  }}
+                />
+              </label>
+              <button type="button" className="btn" onClick={() => void addToken()}>
+                Add token
+              </button>
+              <label className="text-sm text-[var(--ink-dim)]">
+                Squares
+                <input
+                  className="field-input"
+                  type="number"
+                  defaultValue={scene.gridSize}
+                  key={scene.gridSize}
+                  onBlur={(event) => {
+                    void api(`/api/sessions/${sessionId}/scenes/${scene.id}`, {
+                      method: "PATCH",
+                      body: JSON.stringify({ gridSize: Number(event.target.value) }),
+                    }).then(() => load());
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  void api(`/api/sessions/${sessionId}/scenes/${scene.id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify({ lighting: scene.lighting === "dark" ? "day" : "dark" }),
+                  }).then(() => load());
+                }}
+              >
+                {scene.lighting === "dark" ? "Daylight" : "Darkness"}
+              </button>
+            </div>
+          ) : null}
+          {chosen ? (
+            <div className="surface p-3 text-sm">
+              <div className="font-medium">{chosen.name}</div>
+              {chosen.characterId ? (
+                <a className="btn mt-2 inline-block" href={`/sheet/?id=${chosen.characterId}`} target="_blank" rel="noreferrer">
+                  Open sheet
+                </a>
+              ) : null}
+              <p className="text-[var(--ink-dim)]">{status}</p>
+              {isAdmin ? (
+                <label className="mt-2 block">
+                  Vision
+                  <select
+                    className="theme-switch mt-1 w-full"
+                    value={chosen.vision}
+                    onChange={(event) => {
+                      const vision = event.target.value as TokenRecord["vision"];
+                      setStatus("");
+                      void saveToken({ vision, visionRadius: vision === "none" ? 0 : 12 }).catch((err: unknown) =>
+                        setError(err instanceof ApiError ? err.message : "Could not update vision."),
+                      );
+                    }}
+                  >
+                    <option value="none">None</option>
+                    <option value="normal">Normal</option>
+                    <option value="darkvision">Darkvision</option>
+                  </select>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+          <div>
+            <h2 className="mb-2 font-medium">Party</h2>
+            {party.length === 0 ? <p className="text-sm text-[var(--ink-dim)]">No characters in this session yet.</p> : null}
+            {party.map((character) => (
+              <div key={character.id} className="mb-2 flex items-center gap-2 border-b border-[var(--hairline)] pb-2 text-sm">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{character.name}</div>
+                  <div className="text-[var(--ink-dim)]">
+                    {character.hpCur}/{character.hpMax} HP · AC {character.ac}
+                  </div>
+                </div>
+                <a className="btn" href={`/sheet/?id=${character.id}`} target="_blank" rel="noreferrer">
+                  Sheet
+                </a>
+                {scene && (isAdmin || character.isOwner) ? (
+                  <button type="button" className="btn" onClick={() => void addToken(character)}>
+                    Place
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="font-medium">Handouts</h2>
+              {isAdmin ? (
+                <button type="button" className="btn" onClick={() => void addHandout()}>
+                  Add
+                </button>
+              ) : null}
+            </div>
+            {handouts.length === 0 ? <p className="text-sm text-[var(--ink-dim)]">None shared.</p> : null}
+            {handouts.map((handout) => (
+              <article key={handout.id} className="mb-2 border-b border-[var(--hairline)] pb-2">
+                <h3 className="font-medium">{handout.title}</h3>
+                <div className="text-sm text-[var(--ink-dim)]" dangerouslySetInnerHTML={{ __html: handout.body }} />
+              </article>
+            ))}
+          </div>
+          </div>
+          {sessionId ? <TableLog sessionId={sessionId} /> : null}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function imageFor(url: string): HTMLImageElement {
+  const cache = imageCache();
+  const existing = cache.get(url);
+  if (existing) return existing;
+  const image = new Image();
+  image.src = url;
+  cache.set(url, image);
+  return image;
+}
+
+const imageCache = (() => {
+  const cache = new Map<string, HTMLImageElement>();
+  return () => cache;
+})();
+
+function pointSegmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function nearestDrawing(point: Point, items: DrawingRecord[], limit: number): DrawingRecord | null {
+  let best: DrawingRecord | null = null;
+  let bestDist = limit;
+  for (const drawing of items) {
+    for (let i = 1; i < drawing.points.length; i += 1) {
+      const dist = pointSegmentDistance(point[0], point[1], drawing.points[i - 1][0], drawing.points[i - 1][1], drawing.points[i][0], drawing.points[i][1]);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = drawing;
+      }
+    }
+  }
+  return best;
+}
+
+function nearestWall(point: Point, items: WallRecord[], limit: number): WallRecord | null {
+  let best: WallRecord | null = null;
+  let bestDist = limit;
+  for (const wall of items) {
+    const dist = pointSegmentDistance(point[0], point[1], wall.x1, wall.y1, wall.x2, wall.y2);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = wall;
+    }
+  }
+  return best;
+}
+
+function strokePoints(ctx: CanvasRenderingContext2D, points: Point[], color: string, width: number) {
+  if (points.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(points[0][0], points[0][1]);
+  for (const point of points.slice(1)) ctx.lineTo(point[0], point[1]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+
+function fillPoly(ctx: CanvasRenderingContext2D, points: Point[]) {
+  if (points.length < 3) return;
+  ctx.beginPath();
+  ctx.moveTo(points[0][0], points[0][1]);
+  for (const point of points.slice(1)) ctx.lineTo(point[0], point[1]);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawToken(
+  ctx: CanvasRenderingContext2D,
+  token: TokenRecord,
+  grid: number,
+  cache: Map<string, HTMLImageElement>,
+  active: boolean,
+) {
+  const radius = (token.size * grid) / 2;
+  ctx.beginPath();
+  ctx.arc(token.x, token.y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = token.color;
+  ctx.fill();
+  if (token.imageUrl) {
+    const image = cache.get(token.imageUrl) || imageFor(token.imageUrl);
+    if (image.complete && image.naturalWidth) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(token.x, token.y, radius, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(image, token.x - radius, token.y - radius, radius * 2, radius * 2);
+      ctx.restore();
+    }
+  }
+  ctx.lineWidth = (active ? 3 : 1) / (ctx.getTransform().a || 1);
+  ctx.strokeStyle = active ? "#f4f0e8" : "rgba(0,0,0,0.45)";
+  ctx.stroke();
+  ctx.fillStyle = "#1a120c";
+  ctx.font = `${Math.max(12, radius / 2)}px sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (!token.imageUrl) ctx.fillText(token.name.slice(0, 2), token.x, token.y);
+}
+
+export default function TablePage() {
+  return (
+    <Suspense fallback={<p className="px-6 py-10 text-[var(--ink-dim)]">Loading the table…</p>}>
+      <TableInner />
+    </Suspense>
+  );
+}

@@ -1,8 +1,14 @@
 # Drop this in /etc/nginx/conf.d/dnd.matthodges.uk.conf once DNS is pointed.
 # Run certbot for this subdomain first — it'll rewrite the ssl_certificate lines below.
+#
+# UDP 3478 and UDP 49160-49200 must be open on the firewall for voice and
+# video. Those ports are NOT proxied by nginx — WebRTC media goes straight
+# to coturn on this host.
 
 server {
     server_name dnd.matthodges.uk;
+
+    client_max_body_size 12m;
 
     location / {
         proxy_pass http://127.0.0.1:3000;

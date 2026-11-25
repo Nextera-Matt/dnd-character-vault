@@ -53,6 +53,90 @@ function createTestDb(path = ':memory:') {
       total INTEGER NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE INDEX IF NOT EXISTS idx_session_rolls_session ON session_rolls(session_id, id);
+    CREATE TABLE IF NOT EXISTS session_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_session_messages_session ON session_messages(session_id, id);
+    CREATE TABLE IF NOT EXISTS scenes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      sort INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 0,
+      grid_size INTEGER NOT NULL DEFAULT 70,
+      grid_offset_x INTEGER NOT NULL DEFAULT 0,
+      grid_offset_y INTEGER NOT NULL DEFAULT 0,
+      lighting TEXT NOT NULL DEFAULT 'day',
+      map_path TEXT,
+      map_mime TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_scenes_session ON scenes(session_id);
+    CREATE TABLE IF NOT EXISTS tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+      character_id INTEGER REFERENCES characters(id) ON DELETE SET NULL,
+      owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT '#d4a054',
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      size REAL NOT NULL DEFAULT 1,
+      layer TEXT NOT NULL DEFAULT 'player',
+      vision TEXT NOT NULL DEFAULT 'none',
+      vision_radius REAL NOT NULL DEFAULT 0,
+      light_bright REAL NOT NULL DEFAULT 0,
+      light_dim REAL NOT NULL DEFAULT 0,
+      image_path TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_tokens_scene ON tokens(scene_id);
+    CREATE TABLE IF NOT EXISTS walls (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+      x1 REAL NOT NULL,
+      y1 REAL NOT NULL,
+      x2 REAL NOT NULL,
+      y2 REAL NOT NULL,
+      door INTEGER NOT NULL DEFAULT 0,
+      open INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_walls_scene ON walls(scene_id);
+    CREATE TABLE IF NOT EXISTS drawings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      layer TEXT NOT NULL,
+      color TEXT NOT NULL,
+      width REAL NOT NULL DEFAULT 2,
+      points TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_drawings_scene ON drawings(scene_id);
+    CREATE TABLE IF NOT EXISTS fog_reveals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scene_id INTEGER NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+      polygon TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_fog_reveals_scene ON fog_reveals(scene_id);
+    CREATE TABLE IF NOT EXISTS handouts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      audience TEXT NOT NULL DEFAULT 'gm',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_handouts_session ON handouts(session_id);
+    CREATE TABLE IF NOT EXISTS handout_viewers (
+      handout_id INTEGER NOT NULL REFERENCES handouts(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY (handout_id, user_id)
+    );
   `);
   return {
     prepare(sql) {

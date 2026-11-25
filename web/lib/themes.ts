@@ -1,27 +1,15 @@
 export const THEMES = [
-  { id: "", label: "Ember Veil" },
-  { id: "scriptorium", label: "Scriptorium" },
-  { id: "moonwell", label: "Moonwell" },
-  { id: "wartable", label: "War Table" },
+  { id: "", label: "Table" },
+  { id: "vellum", label: "Vellum" },
 ] as const;
 
 export type ThemeId = (typeof THEMES)[number]["id"];
 
 export const THEME_STORAGE_KEY = "theme";
 
-/** Earlier names, kept so a saved choice still opens the room it meant. */
-const LEGACY_THEMES: Record<string, ThemeId> = {
-  candlehall: "scriptorium",
-  seaglass: "moonwell",
-  "erdtree-haze": "",
-  "erdtree-bloom": "wartable",
-  "night-sigil": "moonwell",
-};
-
 export function resolveTheme(stored: string | null): ThemeId {
-  if (!stored) return "";
-  if (THEMES.some((theme) => theme.id === stored)) return stored as ThemeId;
-  return LEGACY_THEMES[stored] ?? "";
+  if (stored === "vellum") return "vellum";
+  return "";
 }
 
 export function readStoredTheme(): ThemeId {

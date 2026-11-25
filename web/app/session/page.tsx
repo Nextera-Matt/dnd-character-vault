@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { MotionPage, Rise, Stagger, TiltCard } from "@/components/Motion";
@@ -118,6 +119,7 @@ function SessionInner() {
     }
 
     source.addEventListener("roll", onRoll);
+    source.addEventListener("rolls-cleared", () => setRolls([]));
     source.addEventListener("character", onCharacter);
     source.addEventListener("character-removed", onRemoved);
     const poll = window.setInterval(() => {
@@ -174,6 +176,27 @@ function SessionInner() {
     setSession((prev) => (prev ? { ...prev, inviteCode: data.inviteCode } : prev));
   }
 
+  async function clearRolls() {
+    if (!window.confirm("Clear the dice log for everyone in this session? This cannot be undone.")) return;
+    try {
+      await api(`/api/sessions/${sessionId}/rolls`, { method: "DELETE" });
+      setRolls([]);
+    } catch (err) {
+      console.error("Could not clear the dice log", err);
+      window.alert(err instanceof ApiError ? err.message : "Could not clear the dice log.");
+    }
+  }
+
+  async function clearChat() {
+    if (!window.confirm("Clear the table chat for everyone in this session? This cannot be undone.")) return;
+    try {
+      await api(`/api/sessions/${sessionId}/messages`, { method: "DELETE" });
+    } catch (err) {
+      console.error("Could not clear the table chat", err);
+      window.alert(err instanceof ApiError ? err.message : "Could not clear the table chat.");
+    }
+  }
+
   async function deleteSession() {
     if (!window.confirm("Delete this entire session, including every member's characters in it? This cannot be undone."))
       return;
@@ -228,10 +251,17 @@ function SessionInner() {
     <MotionPage>
       <TopBar backHref="/vault/" backLabel="My Vault" />
       <main className="max-w-[1080px] mx-auto px-6 pb-16">
-        <h1 className="font-[family-name:var(--font-cinzel)] text-[1.9rem] text-center text-[var(--gold)] pt-10 mb-2">
-          {session?.name || "Loading…"}
-        </h1>
-        <p className="text-center text-sm text-[var(--ink-dim)] mb-8">The table — HP and dice update for everyone in this session.</p>
+        <div className="flex flex-wrap items-end justify-between gap-3 pt-8 mb-6">
+          <div>
+            <h1 className="text-2xl font-semibold">{session?.name || "Loading…"}</h1>
+            <p className="text-sm text-[var(--ink-dim)]">HP and dice update for everyone in this session.</p>
+          </div>
+          {sessionId ? (
+            <Link href={`/table/?id=${sessionId}`} className="btn btn-primary">
+              Open table
+            </Link>
+          ) : null}
+        </div>
         {tableError ? <p className="text-center text-[var(--danger)] text-sm mb-4">{tableError}</p> : null}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px] items-start">
           <Stagger className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-4">
@@ -361,9 +391,17 @@ function SessionInner() {
                 </button>
               </div>
             ))}
-            <button type="button" className="btn btn-danger mt-4" onClick={() => void deleteSession()}>
-              Delete this session
-            </button>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className="btn" onClick={() => void clearRolls()}>
+                Clear rolls
+              </button>
+              <button type="button" className="btn" onClick={() => void clearChat()}>
+                Clear chat
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => void deleteSession()}>
+                Delete this session
+              </button>
+            </div>
           </section>
         ) : null}
       </main>
