@@ -2,6 +2,8 @@
 
 A small multi-session D&D character sheet app. Node/Express backend, SQLite (via `better-sqlite3`), Next.js UI in `web/` (with the older `public/*.html` pages as a fallback).
 
+GitHub Actions runs `npm test` on every push and pull request. A push to `main` also builds the Next export and rsyncs `web/out` and `public/sheet.html` to `/opt/dnd-app`, then restarts `dnd-app`. That job does not copy `server.js`, `db.js`, or `table-routes.js`. Those still go up by the manual VPS path below. The table's voice and video controls are on the site; a call will not connect until those server files, and the `busboy` dependency, are on the VPS.
+
 ## The model
 
 - **Player account (your vault)** — one identity, app-wide. Your name and password log you into it. Your vault holds every character you own, across any sessions you're part of.
@@ -14,11 +16,13 @@ A player can be a member of multiple sessions and see all their characters, grou
 ## What's here
 
 ```
-server.js               Express app + all API routes
-db.js                    SQLite schema (users, sessions, session_members, characters)
+server.js               Express app and the account, session, and character routes
+table-routes.js         Table, map upload, and call routes
+db.js                    SQLite schema (users, sessions, session_members, characters, table scenes)
 default-template.js      Blank character template used for new characters
+character-data.js        Shared character parsing used by the API
 seed-caelric.js          One-off script: node seed-caelric.js <userId> <sessionId>
-web/                     Next.js UI (themes, motion, character sheet)
+web/                     Next.js UI (themes, character sheet, compendium, table)
 public/                  Fallback static UI + SRD JSON until web/out is built
 ```
 
@@ -53,7 +57,7 @@ Visit `http://localhost:3000`. Sign up with your `SIGNUP_CODE`, then create your
 
 ### Next.js UI (`web/`)
 
-The vault, sheet, and related pages are a Next.js app in `web/`. It uses the existing Express API (same cookies, same `/api` routes). After `npm run build:web`, Express serves the static export from `web/out`. If that folder is missing, the older `public/*.html` pages still work.
+The vault, sheet, compendium, session, and table pages are a Next.js app in `web/`. It uses the existing Express API (same cookies, same `/api` routes). After `npm run build:web`, Express serves the static export from `web/out`. If that folder is missing, the older `public/*.html` pages still work.
 
 ```bash
 cd web && npm install
@@ -68,9 +72,35 @@ npm start          # terminal 1
 npm run dev:web    # terminal 2 — http://localhost:3001
 ```
 
-Themes: Ember Veil (default), Candlehall (light tavern), Seaglass, War Table. The character sheet has Chronicle (book pages) and At the table (large HP, slots, attacks, dice). Ambient veil motion respects `prefers-reduced-motion`. Old `*.html` bookmarks redirect to the new paths.
+The theme switcher is Table (the default) and Vellum. The character sheet also has two layouts, separate from that switcher: Chronicle (book pages) and At the table (large HP, slots, attacks, dice). Ambient veil motion respects `prefers-reduced-motion`. Old `*.html` bookmarks redirect to the new paths. The fallback HTML pages are not the current theme list.
+
+## Character sheet
+
+A new character is still the blank template. Raising the level by one opens what that class gains; lowering it by one opens what to remove. Step one level at a time. That guide covers all twelve SRD classes. Class choices are pickers on the sheet, and the note for a choice sits in the row. An ability-score increase is recorded once for that level; accepting it again does not change the scores unless you explicitly apply another increase.
+
+What I Carry groups the bag into Weapons, Armor, and Other gear. A long list can be filtered, and each group can be collapsed.
+
+## Compendium (spell/item lookup)
+
+`/compendium/` (or `/compendium.html`) — searchable spells, magic items, weapons, armor, and adventuring gear, sourced from the official SRD 5.2.1 (2024 rules), released by Wizards of the Coast under CC-BY-4.0. Spells and magic items keep their mechanical detail. Weapons, armor, and gear are separate entries (damage, mastery, AC, cost, weight, and the SRD description). Class tables used by the level guide are built from the same SRD and are not a place for non-SRD subclass text.
+
+**What's deliberately NOT in here, and why:** only SRD content — non-SRD subclasses, splatbook-exclusive spells/items (Xanathar's, Tasha's, etc.), and any setting/adventure lore (Curse of Strahd's own content included) are copyrighted material outside what WotC has released openly. Adding that would mean reproducing someone else's published text into a redistributable database, which doesn't become permissible by being non-commercial or staying within one group — the SRD boundary is a hard line, not a judgment call made per-use-case. Non-SRD content stays exactly where it already lived before this feature: free-text trait/gear fields you fill in yourself, in your own words, same as Caelric's Shadow Magic traits already work.
+
+Data pulled from [your5e/5e-srd-markdown](https://github.com/your5e/5e-srd-markdown) (a faithful, CC-BY-4.0-sourced markdown conversion of the official PDF) and parsed into JSON via `scripts/build-srd-data.js`. To regenerate after an SRD update: clone that repo somewhere, run `node scripts/build-srd-data.js <path-to-cloned-repo>`. The script writes `srd-spells.json`, `srd-items.json`, `srd-equipment.json`, and `srd-classes.json` into both `public/data/` and `web/public/data/`.
+
+Required attribution is shown in the page footer, per SRD 5.2.1's CC-BY-4.0 terms.
+
+## Table
+
+The session page is still the shared list: live HP, AC, conditions, and the dice log. Open table is the map for that session: a scene with tokens (pins), chat, rolls, and the party. The owner of a pin, or the session admin, can Remove it. The saved square count is how many squares span the map width. Each cell is square, and the rows are however many of those cells fit down the map. 10 is large cells, 100 is small cells, and the default is 70. Wheel zoom stays on the map.
+
+There is still no initiative tracker, and dice rolls are shared with the session. There is no separate hidden DM roll.
 
 ## Deploying to your VPS
+
+Day-to-day UI updates come from the `main` deploy job described at the top: `web/out` and `public/sheet.html` only, then a restart. Copying `server.js`, `db.js`, and `table-routes.js` (and installing `busboy`) is still manual. Until that copy is on the box, the call buttons in the UI have nothing to talk to.
+
+First-time setup on the server:
 
 ```bash
 # on the server
@@ -120,6 +150,8 @@ In `.env`, set `TURN_SECRET` to that same `static-auth-secret` and `TURN_HOST` t
 sudo systemctl restart dnd-app
 ```
 
+The table UI already has the call controls. They need the current `server.js`, `db.js`, and `table-routes.js` on the VPS, with `busboy` installed, or the call will not work.
+
 ## Importing existing characters
 
 From a session page, "Import from PDF" reads **Roll20's 2024 character sheet PDF export** specifically (`sheet_shortname=dnd2024byroll20`) — entirely in the browser via PDF.js, nothing uploaded except the final parsed result. Other PDF sources (D&D Beyond, homebrew sheets, scanned sheets, Roll20's older 2014 template) will not parse correctly.
@@ -134,15 +166,7 @@ Not captured even on a supported sheet: spellcasting details (flagged with a war
 
 - No player-facing password reset (site admin can reset from the admin page)
 - No way for a session admin to demote themselves or transfer admin to someone else
-- Shared table view is live HP, AC, conditions, and a dice log for the session. There is still no initiative tracker or hidden DM rolls
+- No initiative tracker, and no hidden DM rolls
 - Leave-session for players (today a session admin has to remove you)
-
-## Compendium (spell/item lookup)
-
-`/compendium/` (or `/compendium.html`) — searchable spells, magic items, weapons, armor, and adventuring gear, sourced from the official SRD 5.2.1 (2024 rules), released by Wizards of the Coast under CC-BY-4.0. Spells and magic items keep their mechanical detail. Weapons, armor, and gear are separate entries (damage, mastery, AC, cost, weight, and the SRD description). Class tables used by the level guide are built from the same SRD and are not a place for non-SRD subclass text.
-
-**What's deliberately NOT in here, and why:** only SRD content — non-SRD subclasses, splatbook-exclusive spells/items (Xanathar's, Tasha's, etc.), and any setting/adventure lore (Curse of Strahd's own content included) are copyrighted material outside what WotC has released openly. Adding that would mean reproducing someone else's published text into a redistributable database, which doesn't become permissible by being non-commercial or staying within one group — the SRD boundary is a hard line, not a judgment call made per-use-case. Non-SRD content stays exactly where it already lived before this feature: free-text trait/gear fields you fill in yourself, in your own words, same as Caelric's Shadow Magic traits already work.
-
-Data pulled from [your5e/5e-srd-markdown](https://github.com/your5e/5e-srd-markdown) (a faithful, CC-BY-4.0-sourced markdown conversion of the official PDF) and parsed into JSON via `scripts/build-srd-data.js`. To regenerate after an SRD update: clone that repo somewhere, run `node scripts/build-srd-data.js <path-to-cloned-repo>`. The script writes `srd-spells.json`, `srd-items.json`, `srd-equipment.json`, and `srd-classes.json` into both `public/data/` and `web/public/data/`.
-
-Required attribution is shown in the page footer, per SRD 5.2.1's CC-BY-4.0 terms.
+- No guided character creator yet. New characters are the blank sheet; level 1 is filled in by hand or by stepping the level guide
+- GitHub Actions does not deploy `server.js`, `db.js`, or `table-routes.js`, so voice and video stay dark on the VPS until those files and `busboy` are copied by hand
