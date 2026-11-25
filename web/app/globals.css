@@ -155,10 +155,10 @@ button {
   border-radius: 8px;
 }
 
-/* Level-up choices sit in their own layer. Blur inside an overflow clip was swallowing clicks. */
+/* Level-up choices stay in document flow. A raised layer painted them over the sticky bar and later buttons while scrolling. */
 .level-gain {
   position: relative;
-  z-index: 30;
+  z-index: auto;
   pointer-events: auto;
   background: var(--bg-raised);
   border: 1px solid var(--hairline);
@@ -171,8 +171,17 @@ button {
 .level-gain button,
 .level-gain select {
   position: relative;
-  z-index: 1;
   pointer-events: auto;
+}
+
+/* Choice notes stay inside this scroller, on their own row, and cannot paint over the buttons below. */
+.choice-options {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.choice-option {
+  position: static;
 }
 
 .level-gain .spell-name {

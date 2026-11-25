@@ -285,6 +285,66 @@ export function suggestAsi(
   return null;
 }
 
+const ABILITY_INCREASE_KEY = "abilityScores";
+
+export function asiRecordedAt(choices: CharacterChoices, level: number): GainedPick | null {
+  return (choices.picks[ABILITY_INCREASE_KEY] || []).find((pick) => pick.gainedAt === level) ?? null;
+}
+
+/** No stored increase yet, so the guide must ask before offering Accept. A stored pick is already recorded. */
+export function abilityIncreasePrompt(choices: CharacterChoices, level: number): "recorded" | "unconfirmed" {
+  return asiRecordedAt(choices, level) ? "recorded" : "unconfirmed";
+}
+
+export type AbilityIncrease =
+  | { mode: "split"; first: string; second: string }
+  | { mode: "plusTwo"; key: string }
+  | { mode: "feat"; name: string };
+
+/**
+ * Records one increase or feat for a level and applies it to a copy of the scores.
+ * A second call for that level leaves the scores unchanged unless `another` is set.
+ * Level-down does not call this and does not remove the record.
+ */
+export function applyAbilityIncrease<T extends { key: string; score: number }>(
+  abilities: T[],
+  choices: CharacterChoices,
+  level: number,
+  increase: AbilityIncrease,
+  options?: { another?: boolean },
+): { applied: boolean; abilities: T[] } {
+  if (asiRecordedAt(choices, level) && !options?.another) {
+    return { applied: false, abilities };
+  }
+  const next = abilities.map((ability) => ({ ...ability }));
+  let label = "";
+  if (increase.mode === "feat") {
+    const name = increase.name.trim();
+    if (!name) return { applied: false, abilities };
+    label = `Feat: ${name}`;
+    const feats = choices.picks.feats || [];
+    choices.picks.feats = [...feats, { name, gainedAt: level }];
+  } else if (increase.mode === "plusTwo") {
+    const ability = next.find((row) => row.key === increase.key);
+    if (!ability) return { applied: false, abilities };
+    ability.score += 2;
+    label = `+2 ${increase.key}`;
+  } else {
+    let changed = false;
+    for (const key of [increase.first, increase.second]) {
+      const ability = next.find((row) => row.key === key);
+      if (!ability) continue;
+      ability.score += 1;
+      changed = true;
+    }
+    if (!changed) return { applied: false, abilities };
+    label = `+1 ${increase.first} and +1 ${increase.second}`;
+  }
+  const list = choices.picks[ABILITY_INCREASE_KEY] || [];
+  choices.picks[ABILITY_INCREASE_KEY] = [...list, { name: label, gainedAt: level }];
+  return { applied: true, abilities: next };
+}
+
 function copySlots(slots: SlotTier[]): SlotTier[] {
   return slots.map((tier) => ({ level: tier.level, total: tier.total, used: tier.used }));
 }
@@ -637,6 +697,10 @@ export function choiceSummary(choices: CharacterChoices): string[] {
   }
   for (const [key, picks] of Object.entries(choices.picks)) {
     if (!picks.length || key === "addedCantrips" || key === "addedPrepared" || key === "feats") continue;
+    if (key === ABILITY_INCREASE_KEY) {
+      for (const pick of picks) lines.push(`Ability scores at level ${pick.gainedAt}: ${pick.name}`);
+      continue;
+    }
     lines.push(`${key.replace(/([A-Z])/g, " $1")}: ${picks.map((pick) => pick.name).join(", ")}`);
   }
   return lines;

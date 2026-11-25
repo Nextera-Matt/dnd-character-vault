@@ -43,6 +43,7 @@ const {
 
 const {
   classById,
+  classCatalog,
   levelRow,
   raiseSlots,
   lowerSlots,
@@ -51,6 +52,10 @@ const {
   writeChoice,
   activeChoices,
   picksGainedAt,
+  asiKind,
+  asiRecordedAt,
+  abilityIncreasePrompt,
+  applyAbilityIncrease,
 } = classes;
 
 function removalOffers(def, choices, leavingLevel) {
@@ -235,6 +240,58 @@ test("saving Twinned Spell stores it on metamagic, and level-down offers only pi
   );
   assert.deepEqual(removalOffers(sorcerer, choices, 10), ["Distant Spell", "Quickened Spell"]);
   assert.deepEqual(removalOffers(sorcerer, choices, 2), ["Careful Spell", "Twinned Spell"]);
+});
+
+test("a second ability increase for the same level does not change scores", () => {
+  const classesWithAsi = classCatalog().filter((def) => def.levels.some((row) => asiKind(def, row.level) === "asi"));
+  assert.ok(classesWithAsi.length >= 12);
+
+  const sorcerer = classById("sorcerer");
+  assert.ok(sorcerer);
+  assert.equal(asiKind(sorcerer, 4), "asi");
+
+  const choices = emptyChoices();
+  assert.equal(abilityIncreasePrompt(choices, 4), "unconfirmed");
+  const start = [
+    { key: "CON", score: 14, save: true },
+    { key: "CHA", score: 16, save: true },
+  ];
+  const first = applyAbilityIncrease(start, choices, 4, { mode: "split", first: "CON", second: "CHA" });
+  assert.equal(first.applied, true);
+  assert.equal(first.abilities.find((ability) => ability.key === "CON").score, 15);
+  assert.equal(first.abilities.find((ability) => ability.key === "CHA").score, 17);
+  assert.equal(first.abilities[0].save, true);
+  assert.equal(start[0].score, 14);
+  assert.equal(abilityIncreasePrompt(choices, 4), "recorded");
+
+  const second = applyAbilityIncrease(first.abilities, choices, 4, { mode: "split", first: "CON", second: "CHA" });
+  assert.equal(second.applied, false);
+  assert.equal(second.abilities.find((ability) => ability.key === "CON").score, 15);
+  assert.equal(second.abilities.find((ability) => ability.key === "CHA").score, 17);
+
+  const plusTwo = applyAbilityIncrease(second.abilities, choices, 4, { mode: "plusTwo", key: "CON" });
+  assert.equal(plusTwo.applied, false);
+  assert.equal(plusTwo.abilities.find((ability) => ability.key === "CON").score, 15);
+
+  assert.equal(asiRecordedAt(choices, 4).name, "+1 CON and +1 CHA");
+  assert.equal(abilityIncreasePrompt(choices, 4), "recorded");
+
+  for (const def of classesWithAsi) {
+    const level = def.levels.find((row) => asiKind(def, row.level) === "asi").level;
+    const sheetChoices = emptyChoices();
+    const abilities = [
+      { key: "STR", score: 10 },
+      { key: "CON", score: 10 },
+    ];
+    const applied = applyAbilityIncrease(abilities, sheetChoices, level, { mode: "plusTwo", key: "STR" });
+    assert.equal(applied.applied, true, def.id);
+    assert.equal(applied.abilities.find((ability) => ability.key === "STR").score, 12, def.id);
+    const again = applyAbilityIncrease(applied.abilities, sheetChoices, level, { mode: "plusTwo", key: "STR" });
+    assert.equal(again.applied, false, def.id);
+    assert.equal(again.abilities.find((ability) => ability.key === "STR").score, 12, def.id);
+    assert.equal(abilityIncreasePrompt(sheetChoices, level), "recorded", def.id);
+    assert.equal(asiRecordedAt(sheetChoices, level).gainedAt, level);
+  }
 });
 
 test("expertise doubles the proficiency bonus on an automatic skill", () => {

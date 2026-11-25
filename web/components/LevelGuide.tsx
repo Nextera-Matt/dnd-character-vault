@@ -2,9 +2,12 @@
 
 import { useMemo, useRef, useState } from "react";
 import {
+  abilityIncreasePrompt,
   activeChoices,
   allowedCount,
+  applyAbilityIncrease,
   asiKind,
+  asiRecordedAt,
   averageHpGain,
   changedResources,
   choiceGaps,
@@ -36,6 +39,7 @@ import {
   spellsFromLists,
   suggestAsi,
   writeChoice,
+  type AbilityIncrease,
   type CharacterChoices,
   type ChoiceDef,
   type ChoiceOption,
@@ -106,15 +110,15 @@ function OptionPicker({
           onChange={(event) => setQuery(event.target.value)}
         />
       ) : null}
-      <div className="mt-2 max-h-48 overflow-auto border border-[var(--hairline)] p-2">
+      <div className="choice-options mt-2 max-h-48 border border-[var(--hairline)] p-2">
         {shown.map((option) => {
           const checked = picked.some((item) => item.toLowerCase() === option.name.toLowerCase());
           return (
-            <label key={option.name} className="flex items-start gap-2 py-1 text-sm" title={option.detail}>
+            <label key={option.name} className="choice-option flex items-start gap-2 py-1 text-sm">
               <input type="checkbox" checked={checked} disabled={!checked && atMax} onChange={() => toggle(option.name)} />
-              <span>
-                <span className="underline decoration-dotted">{option.name}</span>
-                {option.detail ? <span className="text-[var(--ink-dim)]"> — {option.detail}</span> : null}
+              <span className="min-w-0">
+                <span className="block">{option.name}</span>
+                {option.detail ? <span className="mt-0.5 block text-[var(--ink-dim)]">{option.detail}</span> : null}
               </span>
             </label>
           );
@@ -208,7 +212,7 @@ function SpellAdder({
         <>
           <div className="mt-2 flex flex-wrap gap-2">
             {suggestions.map((spell) => (
-              <button key={spell.name} type="button" className="btn" title={spell.level === 0 ? "Cantrip" : `Level ${spell.level}`} onClick={() => add(spell.name, spell.level)}>
+              <button key={spell.name} type="button" className="btn" aria-label={`${spell.name}, ${spell.level === 0 ? "cantrip" : `level ${spell.level}`}`} onClick={() => add(spell.name, spell.level)}>
                 {spell.name}
               </button>
             ))}
@@ -264,7 +268,7 @@ export function ClassChoicePanel({
   return (
     <div className="mx-auto mt-3 max-w-[640px] text-left text-sm">
       {summary.length ? (
-        <p className="m-0 text-[var(--ink-dim)]" title="Saved class choices">
+        <p className="m-0 text-[var(--ink-dim)]">
           {summary.join(" · ")}
         </p>
       ) : null}
@@ -417,6 +421,7 @@ export function LevelGuide({
   const [hpTaken, setHpTaken] = useState(false);
   const hpLock = useRef(false);
   const [asi, setAsi] = useState<string | null>(null);
+  const [showAsi, setShowAsi] = useState(false);
   const [plusTwo, setPlusTwo] = useState("CON");
   const [featName, setFeatName] = useState("");
   const asiLock = useRef(false);
@@ -444,6 +449,24 @@ export function LevelGuide({
     return openedSlotLevel(previous, row) || highestSlotLevel(row) || 1;
   }, [previous, row]);
   const milestones = def ? milestoneText(def, to, choices.subclass) : "";
+  const recordedIncrease = asiRecordedAt(choices, to);
+  const increasePrompt = abilityIncreasePrompt(choices, to);
+  const leavingIncrease = asiRecordedAt(choices, from);
+
+  function takeIncrease(increase: AbilityIncrease) {
+    if (asiLock.current) return;
+    if (increase.mode === "feat" && !increase.name.trim()) return;
+    const already = asiRecordedAt(readChoices(data.choices), to);
+    if (already && !showAsi) return;
+    asiLock.current = true;
+    onPatch((draft) => {
+      const next = ensureChoices(draft);
+      const result = applyAbilityIncrease(draft.abilities, next, to, increase, { another: already != null });
+      if (!result.applied) return;
+      draft.abilities = result.abilities;
+    });
+    setAsi("done");
+  }
 
   function addHp(gain: number) {
     if (hpLock.current) return;
@@ -495,7 +518,7 @@ export function LevelGuide({
         <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">Hit points</div>
         {down ? (
           <>
-            <p className="m-0 mt-1" title={`Remove one d${def.hitDie} of hit points you added at level ${from}. The average gain was ${average}.`}>
+            <p className="m-0 mt-1">
               Remove the hit points you added at level {from}. The average was {average} (d{def.hitDie} average plus CON {fmtMod(conMod)}). Your roll may have been different.
             </p>
             {hpTaken ? <p className="m-0 mt-1">Average gain subtracted.</p> : (
@@ -525,20 +548,20 @@ export function LevelGuide({
         )}
       </div>
 
-      <p className="m-0 mt-3" title={nextProf ? `Proficiency next increases at level ${nextProf}.` : "Proficiency does not increase again on this table."}>
+      <p className="m-0 mt-3">
         {down && previous && prof === previous.proficiency && row.proficiency < previous.proficiency ? (
           <button type="button" className="btn" onClick={() => onPatch((draft) => { draft.vitals.prof = row.proficiency; })}>Set proficiency to +{row.proficiency}</button>
         ) : !down && prof < row.proficiency ? (
           <button type="button" className="btn" onClick={() => onPatch((draft) => { draft.vitals.prof = row.proficiency; })}>Set proficiency to +{row.proficiency}</button>
         ) : (
-          <span className="underline decoration-dotted cursor-help">Proficiency {prof >= row.proficiency ? `stays +${row.proficiency}` : `is +${prof}`}.{nextProf ? ` Next increase at level ${nextProf}.` : ""}</span>
+          <span>Proficiency {prof >= row.proficiency ? `stays +${row.proficiency}` : `is +${prof}`}.{nextProf ? ` Next increase at level ${nextProf}.` : " Proficiency does not increase again on this table."}</span>
         )}
       </p>
 
       {resources.map((resource) => (
         <p key={resource.name} className="m-0 mt-2">
-          <span className="underline decoration-dotted cursor-help" title={resource.tip}>{resource.name}</span>
-          {` ${resource.from} → ${resource.to}.`}
+          <span className="block">{resource.name} {resource.from} → {resource.to}.</span>
+          <span className="mt-0.5 block text-[var(--ink-dim)]">{resource.tip}</span>
           {resource.name === "Sorcery Points" && !down && sorcery != null && data.vitals.sorceryPoints !== sorcery ? (
             <button type="button" className="btn ml-2" onClick={() => onPatch((draft) => { draft.vitals.sorceryPoints = sorcery; })}>Set sorcery points to {sorcery}</button>
           ) : null}
@@ -553,29 +576,25 @@ export function LevelGuide({
       {!down && kind ? (
         <div className="mt-3">
           <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold-dim)] text-xs tracking-[0.08em] uppercase">{kind === "epic" ? "Epic Boon" : "Ability Score Improvement"}</div>
-          <p className="m-0 mt-1" title="2024 grants a feat here. Scores change only if you accept a split or a +2.">
-            +2 to one score, or +1 to two scores. You may take a feat instead and leave the scores unchanged.
-          </p>
-          {asi ? <p className="m-0 mt-1">Choice recorded.</p> : (
+          {asi ? <p className="m-0 mt-1">The increase for level {to} is recorded.</p> : increasePrompt === "recorded" && !showAsi ? (
             <>
+              <p className="m-0 mt-1">The increase for level {to} is already recorded{recordedIncrease ? ` (${recordedIncrease.name})` : ""}. Scores stay as they are.</p>
+              <button type="button" className="btn mt-2" onClick={() => setShowAsi(true)}>Apply another increase</button>
+            </>
+          ) : !showAsi ? (
+            <>
+              <p className="m-0 mt-1">Scores may already include this level&apos;s increase. Nothing is added until you say you have not taken it.</p>
+              <button type="button" className="btn mt-2" onClick={() => setShowAsi(true)}>I have not taken this increase yet</button>
+            </>
+          ) : (
+            <>
+              <p className="m-0 mt-1">
+                +2 to one score, or +1 to two scores. You may take a feat instead and leave the scores unchanged. Scores change only if you accept one of these.
+              </p>
               {suggestion ? (
                 <>
-                  <p className="m-0 mt-1" title={suggestion.reason}>{suggestion.reason}</p>
-                  <button
-                    type="button"
-                    className="btn mt-2"
-                    onClick={() => {
-                      if (asiLock.current) return;
-                      asiLock.current = true;
-                      setAsi("split");
-                      onPatch((draft) => {
-                        [suggestion.first, suggestion.second].forEach((key) => {
-                          const ability = draft.abilities.find((row) => row.key === key);
-                          if (ability) ability.score += 1;
-                        });
-                      });
-                    }}
-                  >
+                  <p className="m-0 mt-1">{suggestion.reason}</p>
+                  <button type="button" className="btn mt-2" onClick={() => takeIncrease({ mode: "split", first: suggestion.first, second: suggestion.second })}>
                     Accept +1 {suggestion.first} and +1 {suggestion.second}
                   </button>
                 </>
@@ -587,54 +606,28 @@ export function LevelGuide({
                     <option key={ability.key} value={ability.key}>{ability.key} ({ability.score} to {ability.score + 2})</option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    if (asiLock.current) return;
-                    asiLock.current = true;
-                    setAsi(plusTwo);
-                    onPatch((draft) => {
-                      const ability = draft.abilities.find((row) => row.key === plusTwo);
-                      if (ability) ability.score += 2;
-                    });
-                  }}
-                >
-                  Accept +2
-                </button>
+                <button type="button" className="btn" onClick={() => takeIncrease({ mode: "plusTwo", key: plusTwo })}>Accept +2</button>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <select className="bg-[var(--bg-raised)] border border-[var(--hairline)] text-xs px-2 py-1" value={featName} aria-label="Feat name" onChange={(event) => setFeatName(event.target.value)}>
                   <option value="">Feat name</option>
                   {feats.map((feat) => (
-                    <option key={feat.name} value={feat.name} title={feat.detail}>{feat.name}</option>
+                    <option key={feat.name} value={feat.name}>{feat.name}</option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    if (asiLock.current) return;
-                    asiLock.current = true;
-                    setAsi("feat");
-                    if (!featName) return;
-                    onPatch((draft) => {
-                      const next = ensureChoices(draft);
-                      const list = next.picks.feats || [];
-                      next.picks.feats = [...list, { name: featName, gainedAt: to }];
-                    });
-                  }}
-                >
-                  Skip scores, taking a feat
-                </button>
+                <button type="button" className="btn" onClick={() => takeIncrease({ mode: "feat", name: featName })}>Skip scores, taking a feat</button>
               </div>
+              {featName ? <p className="m-0 mt-1 text-[var(--ink-dim)]">{feats.find((feat) => feat.name === featName)?.detail}</p> : null}
             </>
           )}
         </div>
       ) : null}
       {down && kind ? (
-        <p className="m-0 mt-3" title="If you added +2 to one score or +1 to two scores at this level, remove that yourself. This guide does not guess which scores changed.">
-          <span className="underline decoration-dotted cursor-help">Ability scores</span> are left as they are. If you raised them at level {from}, remove that +2 or those two +1s yourself.
+        <p className="m-0 mt-3">
+          Ability scores are left as they are.
+          {leavingIncrease
+            ? ` The increase recorded for level ${from} (${leavingIncrease.name}) stays. Scores are not subtracted.`
+            : ` If you raised them at level ${from}, remove that yourself. This guide does not guess which scores changed.`}
         </p>
       ) : null}
 
@@ -645,8 +638,8 @@ export function LevelGuide({
         <SpellAdder classDef={def} data={data} kind="prepared" need={preparedNeed} suggestLevel={suggestLevel} level={to} onPatch={onPatch} />
       ) : null}
       {down && ((previous?.cantrips ?? 0) > (row.cantrips ?? 0) || (previous?.prepared ?? 0) > (row.prepared ?? 0)) ? (
-        <p className="m-0 mt-3" title="Spells already on the sheet are not deleted unless they were saved by this guide at the level you are leaving.">
-          Prepared allowance {previous?.prepared ?? "—"} → {row.prepared ?? "—"}. Cantrips {previous?.cantrips ?? "—"} → {row.cantrips ?? "—"}. Remove the class spells you added at level {from}.
+        <p className="m-0 mt-3">
+          Prepared allowance {previous?.prepared ?? "—"} → {row.prepared ?? "—"}. Cantrips {previous?.cantrips ?? "—"} → {row.cantrips ?? "—"}. Remove the class spells you added at level {from}. Spells already on the sheet are not deleted unless they were saved by this guide at the level you are leaving.
         </p>
       ) : null}
       {down ? [...addedCantrips.map((pick) => ({ ...pick, kind: "cantrip" as const })), ...addedPrepared.map((pick) => ({ ...pick, kind: "prepared" as const }))].map((pick) => (
@@ -700,13 +693,14 @@ export function LevelGuide({
 
       {features.map((feature) => (
         <p key={feature.name} className="m-0 mt-3">
-          <span className="underline decoration-dotted cursor-help" title={feature.nextStep}>{feature.name}</span>
-          {down ? " — remove this trait note if you added it at this level." : ""}
+          <span className="block">{feature.name}{down ? " — remove this trait note if you added it at this level." : ""}</span>
+          {feature.nextStep ? <span className="mt-0.5 block text-[var(--ink-dim)]">{feature.nextStep}</span> : null}
         </p>
       ))}
       {!down ? (
         <p className="m-0 mt-3">
-          <span className="underline decoration-dotted cursor-help" title={milestones}>Next milestones</span>
+          <span className="block">Next milestones</span>
+          {milestones ? <span className="mt-0.5 block text-[var(--ink-dim)]">{milestones}</span> : null}
         </p>
       ) : null}
       <button type="button" className="btn mt-4" onClick={onClose}>Close</button>
