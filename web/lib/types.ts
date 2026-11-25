@@ -66,7 +66,7 @@ export type CharacterData = {
   attacks?: Attack[];
   cantrips: SpellCard[];
   prepared: SpellCard[];
-  gear: string[];
+  gear: Array<string | import("./gear").GearItem>;
   quad: {
     trait: string;
     ideal: string;

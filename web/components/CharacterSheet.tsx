@@ -4,11 +4,13 @@ import { createElement, useEffect, useLayoutEffect, useRef, useState, type FormE
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AutocompleteInput } from "@/components/AutocompleteInput";
+import { GearBag } from "@/components/GearBag";
 import { ClassChoicePanel, LEVEL_TIP, LevelGuide } from "@/components/LevelGuide";
 import { DiceTray, type AnnouncedRoll, type DiceHandle } from "@/components/DiceTray";
 import { MotionPage } from "@/components/Motion";
 import { ThemeSwitcher } from "@/components/ThemeProvider";
 import { ApiError, api } from "@/lib/api";
+import { applyCatalogToGear, normalizeGearList, type GearCatalog } from "@/lib/gear";
 import {
   LANGUAGE_LIST,
   SKILL_LIST,
@@ -20,7 +22,6 @@ import {
   fmtMod,
   initIsAuto,
   mod,
-  gearText,
   normalizeSlots,
   normalizeSpellCard,
   ordinal,
@@ -31,6 +32,17 @@ import {
   skillIsAuto,
 } from "@/lib/sheet";
 import type { Attack, CharacterData, CharacterPayload, SessionCharacter, SessionSummary, SpellCard } from "@/lib/types";
+
+function loadedSheet(data: CharacterData): CharacterData {
+  return {
+    ...data,
+    attacks: data.attacks || [],
+    slots: normalizeSlots(data.slots),
+    cantrips: (data.cantrips || []).map((card) => normalizeSpellCard(card)),
+    prepared: (data.prepared || []).map((card) => normalizeSpellCard(card)),
+    gear: normalizeGearList(data.gear),
+  };
+}
 
 export default function CharacterSheet({ charId }: { charId: string }) {
   const router = useRouter();
@@ -54,6 +66,15 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   const payloadRef = useRef<CharacterPayload | null>(null);
   const ownerRef = useRef(true);
   const updatedAtRef = useRef("");
+  const gearTouched = useRef(false);
+  const gearCatalogRef = useRef<GearCatalog | null>(null);
+
+  function presentSheet(data: CharacterData): CharacterData {
+    const loaded = loadedSheet(data);
+    const catalog = gearCatalogRef.current;
+    if (!catalog) return loaded;
+    return { ...loaded, gear: applyCatalogToGear(loaded.gear, catalog) };
+  }
 
   useEffect(() => {
     payloadRef.current = payload;
@@ -106,13 +127,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           const p = await api<CharacterPayload>(`/api/characters/${charId}`);
           updatedAtRef.current = p.updatedAt;
           setPayload(p);
-          setState({
-            ...p.data,
-            attacks: p.data.attacks || [],
-            slots: normalizeSlots(p.data.slots),
-            cantrips: (p.data.cantrips || []).map((card) => normalizeSpellCard(card)),
-            prepared: (p.data.prepared || []).map((card) => normalizeSpellCard(card)),
-          });
+          gearTouched.current = false;
+          setState(presentSheet(p.data));
           setSaveLabel("reloaded");
         } catch {
           setSaveLabel("conflict — reload the page");
@@ -138,13 +154,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
       try {
         const p = await api<CharacterPayload>(`/api/characters/${charId}`);
         if (cancelled) return;
-        const data = {
-          ...p.data,
-          attacks: p.data.attacks || [],
-          slots: normalizeSlots(p.data.slots),
-          cantrips: (p.data.cantrips || []).map((card) => normalizeSpellCard(card)),
-          prepared: (p.data.prepared || []).map((card) => normalizeSpellCard(card)),
-        };
+        const data = presentSheet(p.data);
         ownerRef.current = p.isOwner;
         updatedAtRef.current = p.updatedAt;
         setPayload(p);
@@ -247,7 +257,6 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   const table = mode === "table";
   const sheet = state;
   const slots = Array.isArray(sheet.slots) ? sheet.slots : normalizeSlots(sheet.slots);
-  const gear = Array.isArray(state.gear) ? state.gear : [];
   const spellNames = new Set(
     [...(state.cantrips || []), ...(state.prepared || [])]
       .map((spell) => (spell?.name || "").trim().toLowerCase())
@@ -427,14 +436,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                       `/api/characters/${charId}/versions/${v.id}/restore`,
                       { method: "POST" },
                     );
-                    const data = {
-                      ...restored.data,
-                      attacks: restored.data.attacks || [],
-                      slots: normalizeSlots(restored.data.slots),
-                      cantrips: (restored.data.cantrips || []).map((card) => normalizeSpellCard(card)),
-                      prepared: (restored.data.prepared || []).map((card) => normalizeSpellCard(card)),
-                    };
-                    setState(data);
+                    gearTouched.current = false;
+                    setState(presentSheet(restored.data));
                     try {
                       const fresh = await api<CharacterPayload>(`/api/characters/${charId}`);
                       updatedAtRef.current = fresh.updatedAt;
@@ -933,33 +936,25 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
         <section id="gear" className="py-12 border-b border-[var(--hairline)] book-page">
           <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">What I Carry</h2>
-          {gear.map((item, i) => {
-            const label = gearText(item);
-            return (
-            <div key={i} className="flex items-center gap-2 py-2 border-b border-dotted border-[var(--hairline)]">
-              <CaretInput
-                className="flex-1 ghost-input"
-                aria-label={`Gear item ${i + 1}`}
-                disabled={!isOwner}
-                value={label}
-                onValue={(raw) => patch((d) => {
-                  d.gear = Array.isArray(d.gear) ? d.gear : [];
-                  d.gear[i] = raw;
-                })}
-              />
-              {isOwner ? (
-                <button type="button" onClick={() => patch((d) => { d.gear = Array.isArray(d.gear) ? d.gear : []; d.gear.splice(i, 1); })}>
-                  ×
-                </button>
-              ) : null}
-            </div>
-            );
-          })}
-          {isOwner ? (
-            <button type="button" className="btn w-full border-dashed mt-2" onClick={() => patch((d) => { d.gear = Array.isArray(d.gear) ? d.gear : []; d.gear.push("New Item"); })}>
-              + Add item
-            </button>
-          ) : null}
+          <GearBag
+            gear={state.gear}
+            isOwner={isOwner}
+            onChange={(next) => {
+              gearTouched.current = true;
+              patch((d) => {
+                d.gear = next;
+              });
+            }}
+            onCatalog={(catalog: GearCatalog) => {
+              gearCatalogRef.current = catalog;
+              setState((prev) => {
+                if (!prev || gearTouched.current) return prev;
+                const nextGear = applyCatalogToGear(prev.gear, catalog);
+                if (JSON.stringify(prev.gear) === JSON.stringify(nextGear)) return prev;
+                return { ...prev, gear: nextGear };
+              });
+            }}
+          />
           <div className="mt-4 inline-flex items-center gap-2 font-[family-name:var(--font-mono)] text-[var(--gold)] border border-[var(--gold-dim)] px-3 py-1">
             GP
             <CaretInput className="w-16 text-right ghost-input" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Gold" value={state.vitals.gold} onValue={(raw) => patch((d) => { d.vitals.gold = Number(raw) || 0; })} />

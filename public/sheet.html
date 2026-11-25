@@ -99,9 +99,14 @@
   .cast-btn:hover, .free-again-btn:hover{ border-color:var(--amber-dim); color:var(--amber); }
   .free-again-btn{ display:block; margin-top:0.35rem; }
 
-  .gear-list{ list-style:none; padding:0; margin:0 0 1rem; }
-  .gear-list li{ padding:0.55rem 0; border-bottom:1px dotted var(--hairline); font-size:1rem; display:flex; align-items:center; gap:0.5rem; }
-  .gear-list li .name{ flex:1; }
+  .gear-filter{ display:none; width:100%; margin:0 0 1rem; background:transparent; border:none; border-bottom:1px dotted var(--hairline); color:inherit; padding:0.35rem 0; }
+  .gear-empty{ color:var(--parchment-dim); font-style:italic; margin:0 0 1rem; }
+  .gear-group{ margin:0 0 1rem; }
+  .gear-group summary{ cursor:pointer; font-family:'Cinzel', serif; font-size:0.72rem; letter-spacing:0.12em; text-transform:uppercase; color:var(--amber); }
+  .gear-list{ list-style:none; padding:0; margin:0.4rem 0 0; }
+  .gear-list li{ padding:0.55rem 0; border-bottom:1px dotted var(--hairline); font-size:1rem; display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; }
+  .gear-list li .name{ flex:1; min-width:8rem; }
+  .gear-qty,.gear-equipped{ font-family:'JetBrains Mono', monospace; font-size:0.8rem; color:var(--amber); }
   .gold-row{ display:flex; align-items:center; gap:0.5rem; margin-top:0.75rem; }
   .gold{ display:inline-flex; align-items:center; gap:0.3rem; font-family:'JetBrains Mono', monospace; color:var(--amber); border:1px solid var(--amber-dim); padding:0.35rem 0.9rem; font-size:0.9rem; }
   .gold input{ width:4rem; text-align:right; }
@@ -234,7 +239,9 @@
   <section id="gear">
     <div class="eyebrow">IV. Possessions</div>
     <h2>What I Carry</h2>
-    <ul class="gear-list" id="gearList"></ul>
+    <input id="gearFilter" class="gear-filter gear-keep" type="search" placeholder="Filter by name" aria-label="Filter gear">
+    <p id="gearEmpty" class="gear-empty" hidden></p>
+    <div id="gearList"></div>
     <button class="add-row" data-add="gear">+ Add item</button>
     <div class="gold-row"><div class="gold">GP <input id="v-gold" type="number" value="0"></div></div>
   </section>
@@ -339,7 +346,7 @@ async function init(){
 }
 
 function applyReadOnlyLock(){
-  document.querySelectorAll('#appRoot input, #appRoot button:not(.roll-btn)').forEach(el => el.disabled = true);
+  document.querySelectorAll('#appRoot input:not(.gear-keep), #appRoot button:not(.roll-btn)').forEach(el => el.disabled = true);
   document.querySelectorAll('#appRoot [contenteditable]').forEach(el => el.contentEditable = 'false');
   document.querySelectorAll('#appRoot .rm, #appRoot .add-row, #appRoot .savebtn').forEach(el => el.style.display = 'none');
   document.querySelectorAll('#appRoot .slot-dot').forEach(el => el.style.pointerEvents = 'none');
@@ -924,18 +931,154 @@ function gearLabel(item){
   return '';
 }
 
-function renderGear(){
-  const ul = $('gearList');
-  ul.innerHTML = '';
-  if(!Array.isArray(state.gear)) state.gear = [];
-  state.gear.forEach((item,i)=>{
-    const li = document.createElement('li');
-    li.innerHTML = `<span class="name" contenteditable="true" data-i="${i}">${escText(gearLabel(item))}</span><button class="rm" data-i="${i}">×</button>`;
-    ul.appendChild(li);
+let gearQuery = '';
+const gearClosed = { weapon: false, armor: false, gear: false };
+const gearCatalog = new Map();
+const GEAR_GROUPS = [['weapon', 'Weapons'], ['armor', 'Armor'], ['gear', 'Other gear']];
+
+fetch('/data/srd-equipment.json').then((res) => res.ok ? res.json() : []).then((list) => {
+  if(!Array.isArray(list)) return;
+  list.forEach((entry) => {
+    if(!entry || typeof entry.name !== 'string') return;
+    if(entry.kind !== 'weapon' && entry.kind !== 'armor' && entry.kind !== 'gear') return;
+    gearCatalog.set(entry.name.toLowerCase(), { kind: entry.kind, category: entry.category || '' });
   });
-  ul.querySelectorAll('[contenteditable]').forEach(el=>{ el.addEventListener('input', e=>{ state.gear[+e.target.dataset.i] = e.target.textContent; saveState(); }); });
-  ul.querySelectorAll('.rm').forEach(btn=>{ btn.addEventListener('click', e=>{ state.gear.splice(+e.target.dataset.i,1); renderGear(); saveState(); }); });
+  if(state) renderGear();
+}).catch(() => {});
+
+function describeGear(item){
+  const object = !!(item && typeof item === 'object' && !Array.isArray(item));
+  const name = gearLabel(item).trim();
+  const known = gearCatalog.get(name.toLowerCase());
+  let category = object && (item.category === 'weapon' || item.category === 'armor' || item.category === 'gear') ? item.category : (known ? known.kind : 'gear');
+  const qty = object && Number(item.qty) > 1 ? Math.floor(Number(item.qty)) : undefined;
+  const equipped = object && item.equipped === true && category !== 'gear';
+  return { name, category, qty, equipped, object };
 }
+
+function gearObjectAt(index){
+  const current = state.gear[index];
+  if(current && typeof current === 'object' && !Array.isArray(current)) return current;
+  const described = describeGear(current);
+  const next = { name: described.name, category: described.category };
+  if(described.qty) next.qty = described.qty;
+  state.gear[index] = next;
+  return next;
+}
+
+function renderGear(){
+  if(!state) return;
+  const root = $('gearList');
+  const empty = $('gearEmpty');
+  const filter = $('gearFilter');
+  root.innerHTML = '';
+  if(!Array.isArray(state.gear)) state.gear = [];
+  if(filter) filter.style.display = state.gear.length >= 6 ? 'block' : 'none';
+  if(!state.gear.length){
+    if(empty){
+      empty.hidden = false;
+      empty.textContent = isOwner
+        ? 'Nothing in the bag yet. Add a weapon, armor, or something you are carrying — arrows, rations, a rope, a focus.'
+        : 'Nothing in this bag yet.';
+    }
+    return;
+  }
+  if(empty) empty.hidden = true;
+  const q = gearQuery.trim().toLowerCase();
+  const models = state.gear.map((item, index) => ({ ...describeGear(item), index }));
+  let shown = 0;
+  GEAR_GROUPS.forEach(([category, label]) => {
+    const rows = models.filter((row) => row.category === category && (!q || row.name.toLowerCase().includes(q)));
+    if(q && !rows.length) return;
+    shown += rows.length;
+    const details = document.createElement('details');
+    details.className = 'gear-group';
+    details.open = q ? true : !gearClosed[category];
+    const summary = document.createElement('summary');
+    summary.textContent = label + ' · ' + rows.length;
+    details.appendChild(summary);
+    if(!rows.length){
+      const note = document.createElement('p');
+      note.className = 'gear-empty';
+      note.textContent = 'None carried.';
+      details.appendChild(note);
+    } else {
+      const ul = document.createElement('ul');
+      ul.className = 'gear-list';
+      rows.forEach((row) => ul.appendChild(gearRow(row)));
+      details.appendChild(ul);
+    }
+    if(!q) details.addEventListener('toggle', () => { gearClosed[category] = !details.open; });
+    root.appendChild(details);
+  });
+  if(q && !shown && empty){
+    empty.hidden = false;
+    empty.textContent = 'Nothing matches “' + gearQuery.trim() + '”.';
+  }
+}
+
+function gearRow(row){
+  const li = document.createElement('li');
+  if(row.category === 'weapon' || row.category === 'armor'){
+    if(isOwner){
+      const equip = document.createElement('button');
+      equip.type = 'button';
+      equip.className = 'roll-btn';
+      equip.textContent = row.equipped ? 'Equipped' : 'Equip';
+      equip.addEventListener('click', () => {
+        const next = gearObjectAt(row.index);
+        if(next.equipped) delete next.equipped;
+        else next.equipped = true;
+        renderGear();
+        saveState();
+      });
+      li.appendChild(equip);
+    } else {
+      const mark = document.createElement('span');
+      mark.className = 'gear-equipped';
+      mark.textContent = row.equipped ? 'Equipped' : 'Carried';
+      li.appendChild(mark);
+    }
+  }
+  const name = document.createElement('span');
+  name.className = 'name';
+  name.contentEditable = isOwner ? 'true' : 'false';
+  name.dataset.i = String(row.index);
+  name.textContent = row.name;
+  name.addEventListener('input', (event) => {
+    const index = +event.target.dataset.i;
+    const text = event.target.textContent;
+    const current = state.gear[index];
+    if(current && typeof current === 'object' && !Array.isArray(current)) state.gear[index] = { ...current, name: text };
+    else state.gear[index] = text;
+    saveState();
+  });
+  li.appendChild(name);
+  if(row.qty){
+    const qty = document.createElement('span');
+    qty.className = 'gear-qty';
+    qty.textContent = '× ' + row.qty;
+    li.appendChild(qty);
+  }
+  if(isOwner){
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'rm';
+    remove.textContent = '×';
+    remove.addEventListener('click', () => {
+      state.gear.splice(row.index, 1);
+      renderGear();
+      saveState();
+    });
+    li.appendChild(remove);
+  }
+  return li;
+}
+
+$('gearFilter').addEventListener('input', (event) => {
+  gearQuery = event.target.value;
+  renderGear();
+});
 
 function escAttr(s){ return String(s).replace(/"/g,'&quot;'); }
 

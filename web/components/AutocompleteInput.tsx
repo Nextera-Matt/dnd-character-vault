@@ -7,11 +7,25 @@ export function AutocompleteInput({
   onChange,
   options,
   className,
+  placeholder,
+  ariaLabel,
+  disabled,
+  onPick,
+  onSubmit,
+  suggestWhenEmpty = true,
+  clearOnPick = false,
 }: {
   value: string;
   onChange: (v: string) => void;
   options: string[];
   className?: string;
+  placeholder?: string;
+  ariaLabel?: string;
+  disabled?: boolean;
+  onPick?: (value: string) => void;
+  onSubmit?: (value: string) => void;
+  suggestWhenEmpty?: boolean;
+  clearOnPick?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(-1);
@@ -19,7 +33,8 @@ export function AutocompleteInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const focused = useRef(false);
   const q = (value ?? "").trim().toLowerCase();
-  const matches = (q ? options.filter((o) => o.toLowerCase().includes(q)) : options).slice(0, 8);
+  const pool = q ? options.filter((o) => o.toLowerCase().includes(q)) : suggestWhenEmpty ? options : [];
+  const matches = pool.slice(0, 8);
 
   useEffect(() => {
     function close(e: MouseEvent) {
@@ -38,9 +53,11 @@ export function AutocompleteInput({
 
   function choose(next: string) {
     const el = inputRef.current;
-    if (el) el.value = next;
     onChange(next);
+    onPick?.(next);
+    if (el) el.value = clearOnPick ? "" : next;
     setOpen(false);
+    setHi(-1);
   }
 
   return (
@@ -49,6 +66,9 @@ export function AutocompleteInput({
         ref={inputRef}
         className={className || "ghost-input w-full"}
         defaultValue={value ?? ""}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        disabled={disabled}
         autoComplete="off"
         onFocus={() => {
           focused.current = true;
@@ -67,15 +87,20 @@ export function AutocompleteInput({
         }}
         onKeyDown={(e) => {
           if (!open) return;
-          if (e.key === "ArrowDown") {
+          if (e.key === "ArrowDown" && matches.length) {
             e.preventDefault();
+            setOpen(true);
             setHi((v) => Math.min(v + 1, matches.length - 1));
-          } else if (e.key === "ArrowUp") {
+          } else if (e.key === "ArrowUp" && matches.length) {
             e.preventDefault();
+            setOpen(true);
             setHi((v) => Math.max(v - 1, 0));
-          } else if (e.key === "Enter" && hi >= 0) {
+          } else if (e.key === "Enter" && hi >= 0 && matches[hi]) {
             e.preventDefault();
             choose(matches[hi]);
+          } else if (e.key === "Enter" && onSubmit) {
+            e.preventDefault();
+            onSubmit(inputRef.current?.value ?? "");
           } else if (e.key === "Escape") setOpen(false);
         }}
       />
