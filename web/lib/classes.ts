@@ -1,4 +1,5 @@
 import catalogJson from "../public/data/srd-classes.json";
+import { lineageLabel, speciesById } from "./species";
 import {
   LANGUAGE_LIST,
   SKILL_LIST,
@@ -87,6 +88,15 @@ export type CharacterChoices = {
   classId: string;
   subclass: string;
   subclassGainedAt: number;
+  species: string;
+  speciesLineage: string;
+  speciesSize: string;
+  speciesSpellAbility: string;
+  speciesFeat: string;
+  speciesCantrip: string;
+  speciesSkills: string[];
+  speciesFeatSkills: string[];
+  speciesGranted: boolean;
   metamagic: GainedPick[];
   fightingStyle: GainedPick[];
   expertise: GainedPick[];
@@ -137,6 +147,15 @@ export function emptyChoices(): CharacterChoices {
     classId: "",
     subclass: "",
     subclassGainedAt: 0,
+    species: "",
+    speciesLineage: "",
+    speciesSize: "",
+    speciesSpellAbility: "",
+    speciesFeat: "",
+    speciesCantrip: "",
+    speciesSkills: [],
+    speciesFeatSkills: [],
+    speciesGranted: false,
     metamagic: [],
     fightingStyle: [],
     expertise: [],
@@ -144,6 +163,19 @@ export function emptyChoices(): CharacterChoices {
     weaponMastery: [],
     picks: {},
   };
+}
+
+function asNameList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const names: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const name = item.trim();
+    if (!name || names.some((existing) => existing.toLowerCase() === name.toLowerCase())) continue;
+    names.push(name);
+    if (names.length >= 8) break;
+  }
+  return names;
 }
 
 function asPick(value: unknown, fallbackLevel: number): GainedPick | null {
@@ -164,6 +196,18 @@ export function readChoices(raw: unknown): CharacterChoices {
   const record = raw as Record<string, unknown>;
   if (typeof record.classId === "string") choices.classId = record.classId;
   if (typeof record.subclass === "string") choices.subclass = record.subclass;
+  if (typeof record.species === "string") choices.species = record.species.trim().toLowerCase();
+  if (typeof record.speciesLineage === "string") choices.speciesLineage = record.speciesLineage.trim().toLowerCase();
+  if (record.speciesSize === "Small" || record.speciesSize === "Medium") choices.speciesSize = record.speciesSize;
+  if (typeof record.speciesSpellAbility === "string") {
+    const ability = record.speciesSpellAbility.trim().toUpperCase();
+    if (ability === "INT" || ability === "WIS" || ability === "CHA") choices.speciesSpellAbility = ability;
+  }
+  if (typeof record.speciesFeat === "string") choices.speciesFeat = record.speciesFeat.trim();
+  if (typeof record.speciesCantrip === "string") choices.speciesCantrip = record.speciesCantrip.trim();
+  choices.speciesSkills = asNameList(record.speciesSkills);
+  choices.speciesFeatSkills = asNameList(record.speciesFeatSkills);
+  choices.speciesGranted = record.speciesGranted === true;
   const gained = Number(record.subclassGainedAt);
   if (Number.isFinite(gained) && gained > 0) choices.subclassGainedAt = Math.floor(gained);
   for (const key of LIST_KEYS) {
@@ -690,6 +734,11 @@ export function removeGained(choices: CharacterChoices, choice: ChoiceDef, name:
 
 export function choiceSummary(choices: CharacterChoices): string[] {
   const lines: string[] = [];
+  const species = speciesById(choices.species);
+  if (species) {
+    const lineage = lineageLabel(species.id, choices.speciesLineage);
+    lines.push(`Species: ${species.name}${lineage ? ` (${lineage})` : ""}`);
+  }
   if (choices.subclass) lines.push(`Subclass: ${choices.subclass}`);
   const pairs: [string, GainedPick[]][] = [
     ["Metamagic", choices.metamagic],

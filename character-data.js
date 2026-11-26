@@ -42,6 +42,68 @@ function plainText(value, maxLen) {
   return value.replace(/<[^>]*>/g, '').replace(/[\u0000-\u001F]/g, '').trim().slice(0, maxLen);
 }
 
+function cleanPick(item) {
+  if (typeof item === 'string') {
+    const name = plainText(item, 80);
+    return name ? { name, gainedAt: 1 } : null;
+  }
+  if (!item || typeof item !== 'object') return null;
+  const name = plainText(item.name, 80);
+  const gained = Math.floor(Number(item.gainedAt));
+  if (!name) return null;
+  return { name, gainedAt: Number.isFinite(gained) && gained > 0 ? Math.min(20, gained) : 1 };
+}
+
+function cleanPickList(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map(cleanPick).filter(Boolean).slice(0, 40);
+}
+
+function cleanNameList(value, maxItems, maxLen) {
+  if (!Array.isArray(value)) return [];
+  const names = [];
+  for (const item of value) {
+    const name = plainText(item, maxLen);
+    if (!name || names.some((existing) => existing.toLowerCase() === name.toLowerCase())) continue;
+    names.push(name);
+    if (names.length >= maxItems) break;
+  }
+  return names;
+}
+
+function sanitizeChoices(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const picks = {};
+  if (source.picks && typeof source.picks === 'object' && !Array.isArray(source.picks)) {
+    for (const [key, value] of Object.entries(source.picks)) {
+      const safeKey = plainText(key, 40);
+      if (safeKey) picks[safeKey] = cleanPickList(value);
+    }
+  }
+  const size = plainText(source.speciesSize, 12);
+  const ability = plainText(source.speciesSpellAbility, 3).toUpperCase();
+  return {
+    classId: plainText(source.classId, 40).toLowerCase(),
+    subclass: plainText(source.subclass, 80),
+    subclassGainedAt: Math.min(20, Math.max(0, Math.floor(Number(source.subclassGainedAt)) || 0)),
+    species: plainText(source.species, 40).toLowerCase(),
+    speciesLineage: plainText(source.speciesLineage, 40).toLowerCase(),
+    speciesSize: size === 'Small' || size === 'Medium' ? size : '',
+    speciesSpellAbility: ability === 'INT' || ability === 'WIS' || ability === 'CHA' ? ability : '',
+    speciesFeat: plainText(source.speciesFeat, 80),
+    speciesCantrip: plainText(source.speciesCantrip, 80),
+    speciesSkills: cleanNameList(source.speciesSkills, 4, 40),
+    speciesFeatSkills: cleanNameList(source.speciesFeatSkills, 4, 40),
+    speciesGranted: source.speciesGranted === true,
+    metamagic: cleanPickList(source.metamagic),
+    fightingStyle: cleanPickList(source.fightingStyle),
+    expertise: cleanPickList(source.expertise),
+    invocations: cleanPickList(source.invocations),
+    weaponMastery: cleanPickList(source.weaponMastery),
+    picks,
+  };
+}
+
 function pickArray(incoming, existing, fallback) {
   if (Array.isArray(incoming)) return incoming;
   if (Array.isArray(existing)) return existing;
@@ -101,6 +163,9 @@ function mergeCharacterData(incoming, existing) {
     prepared: pickArray(incoming.prepared, stored.prepared, base.prepared),
     gear: pickArray(incoming.gear, stored.gear, base.gear),
   };
+  if (incoming.choices !== undefined || stored.choices !== undefined) {
+    data.choices = sanitizeChoices(incoming.choices !== undefined ? incoming.choices : stored.choices);
+  }
 
   return { ok: true, data: sanitizeCharacterData(data) };
 }

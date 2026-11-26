@@ -310,7 +310,14 @@ export function hasElvenLineage(data: {
   traits?: { title?: string; body?: string }[];
   cantrips?: { tag?: string }[];
   prepared?: { tag?: string }[];
+  choices?: { species?: string; speciesLineage?: string };
 }): boolean {
+  const species = (data.choices?.species || "").trim().toLowerCase();
+  const lineage = (data.choices?.speciesLineage || "").trim().toLowerCase();
+  if (species) {
+    if (species !== "elf") return false;
+    if (lineage) return lineage === "high-elf" || lineage === "high elf";
+  }
   return /\b(high elf|elven lineage)\b/i.test(sheetClassText(data));
 }
 

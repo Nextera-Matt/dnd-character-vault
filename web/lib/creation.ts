@@ -8,7 +8,7 @@ import {
   type ClassFeature,
 } from "./classes";
 import { gearCatalogFromEquipment, gearItemFromName, type GearItem } from "./gear";
-import { abilityScore, fmtMod, mod } from "./sheet";
+import { SKILL_LIST, abilityScore, fmtMod, mod } from "./sheet";
 
 export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8] as const;
 
@@ -287,6 +287,22 @@ function gold(id: string, label: string, goldAmount: number): StartingOption {
 
 export function creationProfile(classId: string): CreationProfile | undefined {
   return PROFILES[classId];
+}
+
+/** Class skill picks stay at the class count. A species skill is already granted, so it is not one of those picks. */
+export function classSkillOffer(profile: CreationProfile, granted: string[]): { count: number; options: string[]; grantedOnList: string[] } {
+  const taken = new Set(granted.map((name) => name.toLowerCase()));
+  const base = profile.skills.length > 0 ? profile.skills : SKILL_LIST;
+  const grantedOnList = granted.filter((name) => base.some((option) => option.toLowerCase() === name.toLowerCase()));
+  return {
+    count: profile.skillCount,
+    options: base.filter((name) => !taken.has(name.toLowerCase())),
+    grantedOnList,
+  };
+}
+
+export function opensCreator(data: Parameters<typeof sheetNeedsCreation>[0], from: number): boolean {
+  return from < 1 && sheetNeedsCreation(data);
 }
 
 export function standardArray(): number[] {

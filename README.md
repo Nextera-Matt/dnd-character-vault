@@ -19,7 +19,7 @@ Each player can have at most `MAX_CHARACTERS_PER_SESSION` characters in one sess
 
 ## Character sheet
 
-A blank sheet, after a class is picked, walks through ability scores (standard array or 4d6 drop lowest), skills, languages, level 1 features, and one starting package or the gold pile. A chosen weapon becomes an attack. Filled sheets, including Caelric, skip the creator and use the class-generic level guide.
+A blank sheet starts with species, then class, then ability scores (standard array or 4d6 drop lowest), species grants, class skills, languages, level 1 features, and one starting package or the gold pile. A chosen weapon becomes an attack. Filled sheets, including Caelric, skip the creator and use the class-generic level guide.
 
 Level up or down one level at a time for all 12 SRD classes. Choices are pickers, and the note for a choice stays in that row. One ability increase is recorded per level. Accepting it again does not change the scores unless you apply another increase.
 

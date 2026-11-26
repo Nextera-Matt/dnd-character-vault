@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ABILITY_LABEL, type ClassDef } from "@/lib/classes";
+import { ABILITY_LABEL, classById, classCatalog, featChoices, readChoices, type CharacterChoices, type ClassDef } from "@/lib/classes";
 import {
   ABILITY_ORDER,
   applyLanguages,
@@ -11,6 +11,7 @@ import {
   assignAbilityScores,
   assignmentFromSlots,
   attackForWeapon,
+  classSkillOffer,
   creationProfile,
   levelOneFeatureNotes,
   mergeLevelOneTraits,
@@ -20,17 +21,42 @@ import {
   type StartingOption,
 } from "@/lib/creation";
 import { LANGUAGE_LIST, SKILL_LIST, fmtMod, mod } from "@/lib/sheet";
+import {
+  applySpeciesGrants,
+  lineageOption,
+  nextCreationStep,
+  originFeatNames,
+  resolveSpeciesGrants,
+  speciesById,
+  speciesCatalog,
+  speciesClassSubtitle,
+  speciesGrantBlockers,
+  wizardCantripNames,
+  type SpeciesBuild,
+  type SpeciesDef,
+} from "@/lib/species";
 import type { CharacterData } from "@/lib/types";
 
-const CREATION_STEPS = [
-  { id: "scores", label: "Scores" },
-  { id: "skills", label: "Skills" },
-  { id: "languages", label: "Languages" },
-  { id: "features", label: "Features" },
-  { id: "gear", label: "Gear" },
-] as const;
-
-type StepId = (typeof CREATION_STEPS)[number]["id"];
+function stepsFor(species: SpeciesDef | undefined, build: SpeciesBuild): { id: string; label: string }[] {
+  const steps = [{ id: "species", label: "Species" }];
+  if (species?.size === "choice") steps.push({ id: "size", label: "Size" });
+  if (species?.lineage) steps.push({ id: "lineage", label: species.lineage.label });
+  if (species?.spellAbility) steps.push({ id: "casting", label: "Casting" });
+  if (species?.skill) steps.push({ id: "speciesSkill", label: "Species skill" });
+  if (species?.feat) steps.push({ id: "feat", label: "Feat" });
+  if (build.feat === "Skilled") steps.push({ id: "featSkills", label: "Skilled" });
+  if (species?.lineage && lineageOption(species, build.lineageId || "")?.cantripChoice) steps.push({ id: "cantrip", label: "Cantrip" });
+  steps.push(
+    { id: "class", label: "Class" },
+    { id: "scores", label: "Scores" },
+    { id: "grants", label: "Grants" },
+    { id: "skills", label: "Skills" },
+    { id: "languages", label: "Languages" },
+    { id: "features", label: "Features" },
+    { id: "gear", label: "Gear" },
+  );
+  return steps;
+}
 
 export function CharacterCreator({
   data,
@@ -39,11 +65,21 @@ export function CharacterCreator({
   onComplete,
 }: {
   data: CharacterData;
-  classDef: ClassDef;
+  classDef?: ClassDef;
   onPatch: (mutator: (draft: CharacterData) => void) => void;
   onComplete?: () => void;
 }) {
-  const profile = creationProfile(classDef.id);
+  const saved = readChoices(data.choices);
+  const [speciesId, setSpeciesId] = useState(saved.species);
+  const [size, setSize] = useState(saved.speciesSize);
+  const [lineageId, setLineageId] = useState(saved.speciesLineage);
+  const [spellAbility, setSpellAbility] = useState(saved.speciesSpellAbility);
+  const [speciesSkill, setSpeciesSkill] = useState(saved.speciesSkills[0] || "");
+  const [feat, setFeat] = useState(saved.speciesFeat);
+  const [featSkills, setFeatSkills] = useState<string[]>(saved.speciesFeatSkills);
+  const [lineageCantrip, setLineageCantrip] = useState(saved.speciesCantrip || "Prestidigitation");
+  const [grantsDone, setGrantsDone] = useState(saved.speciesGranted);
+  const [classId, setClassId] = useState(saved.classId || classDef?.id || "");
   const [pool, setPool] = useState<number[] | null>(null);
   const [slots, setSlots] = useState<string[]>([]);
   const [armed, setArmed] = useState<number | null>(null);
@@ -51,39 +87,63 @@ export function CharacterCreator({
   const [scoreNote, setScoreNote] = useState("");
   const [skills, setSkills] = useState<string[]>([]);
   const [skillsDone, setSkillsDone] = useState(false);
-  const [langs, setLangs] = useState<string[]>(profile?.languages || []);
+  const [langs, setLangs] = useState<string[]>(() => creationProfile(saved.classId || classDef?.id || "")?.languages || []);
   const [typedLang, setTypedLang] = useState("");
   const [langsDone, setLangsDone] = useState(false);
   const [featuresDone, setFeaturesDone] = useState(false);
   const [gearDone, setGearDone] = useState("");
-  const [step, setStep] = useState(0);
+  const [stepId, setStepId] = useState(() => nextCreationStep({
+    speciesId: saved.species,
+    size: saved.speciesSize,
+    lineageId: saved.speciesLineage,
+    spellAbility: saved.speciesSpellAbility,
+    skill: saved.speciesSkills[0] || "",
+    feat: saved.speciesFeat,
+    featSkills: saved.speciesFeatSkills,
+    lineageCantrip: saved.speciesCantrip,
+  }, saved.classId || classDef?.id || "", saved.speciesGranted));
   const [continued, setContinued] = useState(false);
 
-  if (!profile) return null;
+  const species = speciesById(speciesId);
+  const chosenClass = classDef || classById(classId);
+  const profile = chosenClass ? creationProfile(chosenClass.id) : undefined;
+  const build: SpeciesBuild = { speciesId, size, lineageId, spellAbility, skill: speciesSkill, feat, featSkills, lineageCantrip };
+  const steps = stepsFor(species, build);
+  const current = steps.find((step) => step.id === stepId) || steps[0];
+  const preview = resolveSpeciesGrants(build);
+  const blockers = speciesGrantBlockers(build);
+  const finished = Boolean(chosenClass && profile && scoresDone && grantsDone && skillsDone && langsDone && featuresDone && gearDone);
+  if (finished && continued) return <p className="guide-done">Creation is on the sheet.</p>;
+
   const kit = profile;
-  const finished = scoresDone && skillsDone && langsDone && featuresDone && Boolean(gearDone);
-  if (finished && continued) {
-    return <p className="guide-done">Creation is on the sheet.</p>;
+  const offer = kit && preview ? classSkillOffer(kit, preview.skills.map((skill) => skill.name)) : null;
+  const saves = kit ? kit.saves.map((key) => ABILITY_LABEL[key]).join(" and ") : "";
+  const assignment = pool ? assignmentFromSlots(pool, slots) : null;
+  const languageChoices = [
+    ...(kit?.languages || []),
+    ...LANGUAGE_LIST.filter((name) => name !== "Common" && !(kit?.languages || []).some((lang) => lang.toLowerCase() === name.toLowerCase())),
+  ];
+  const originFeats = featChoices("asi").filter((item) => item.category === "Origin" && originFeatNames().some((name) => name.toLowerCase() === item.name.toLowerCase()));
+  const who = [species?.name, chosenClass?.name].filter(Boolean).join(" ") || "character";
+
+  function go(from: string, nextBuild: SpeciesBuild) {
+    const list = stepsFor(speciesById(nextBuild.speciesId), nextBuild);
+    const index = list.findIndex((step) => step.id === from);
+    const next = list[index + 1];
+    if (next) setStepId(next.id);
   }
 
-  const skillOptions = kit.skills.length > 0 ? kit.skills : SKILL_LIST;
-  const assignment = pool ? assignmentFromSlots(pool, slots) : null;
-  const saves = kit.saves.map((key) => ABILITY_LABEL[key]).join(" and ");
-  const current = CREATION_STEPS[Math.min(step, CREATION_STEPS.length - 1)];
-  const done: Record<StepId, boolean> = {
-    scores: scoresDone,
-    skills: skillsDone,
-    languages: langsDone,
-    features: featuresDone,
-    gear: Boolean(gearDone),
-  };
-  const languageChoices = [
-    ...kit.languages,
-    ...LANGUAGE_LIST.filter((name) => name !== "Common" && !kit.languages.some((lang) => lang.toLowerCase() === name.toLowerCase())),
-  ];
-
-  function advance() {
-    setStep((currentStep) => Math.min(CREATION_STEPS.length - 1, currentStep + 1));
+  function writeChoices(mutator: (choices: CharacterChoices) => void, speciesName?: string, className?: string) {
+    onPatch((draft) => {
+      const choices = readChoices(draft.choices);
+      mutator(choices);
+      draft.choices = choices;
+      if (speciesName !== undefined || className !== undefined) {
+        const speciesLabel = speciesName !== undefined ? speciesName : (speciesById(choices.species)?.name || "");
+        const classLabel = className !== undefined ? className : (classById(choices.classId)?.name || "");
+        draft.subtitle = speciesClassSubtitle(draft.subtitle, speciesLabel, classLabel);
+      }
+    });
   }
 
   function openPool(next: number[]) {
@@ -113,8 +173,8 @@ export function CharacterCreator({
   }
 
   function acceptScores() {
-    if (!pool || !assignment) {
-      setScoreNote("Assign each of the six scores once.");
+    if (!pool || !assignment || !kit) {
+      setScoreNote(kit ? "Assign each of the six scores once." : "Choose a class before scores.");
       return;
     }
     onPatch((draft) => {
@@ -123,23 +183,26 @@ export function CharacterCreator({
     });
     setScoresDone(true);
     setScoreNote("");
-    advance();
+    go("scores", build);
   }
 
   function keepDefaults() {
+    if (!kit) return;
     onPatch((draft) => {
       draft.abilities = applySavingThrows(draft.abilities, kit.saves);
     });
     setScoresDone(true);
     setScoreNote("");
-    advance();
+    go("scores", build);
   }
 
   function toggleSkill(name: string) {
+    if (!offer) return;
+    if (offer.grantedOnList.some((skill) => skill.toLowerCase() === name.toLowerCase())) return;
     setSkills((currentSkills) => {
       const has = currentSkills.some((item) => item.toLowerCase() === name.toLowerCase());
       if (has) return currentSkills.filter((item) => item.toLowerCase() !== name.toLowerCase());
-      if (currentSkills.length >= kit.skillCount) return currentSkills;
+      if (currentSkills.length >= offer.count) return currentSkills;
       return [...currentSkills, name];
     });
   }
@@ -152,31 +215,315 @@ export function CharacterCreator({
     });
   }
 
+  function toggleFeatSkill(name: string) {
+    setFeatSkills((currentSkills) => {
+      const has = currentSkills.some((item) => item.toLowerCase() === name.toLowerCase());
+      if (has) return currentSkills.filter((item) => item.toLowerCase() !== name.toLowerCase());
+      if (currentSkills.length >= 3) return currentSkills;
+      if (speciesSkill.toLowerCase() === name.toLowerCase()) return currentSkills;
+      return [...currentSkills, name];
+    });
+  }
+
   return (
     <div className="guide-flow mt-4 border-t border-[var(--hairline)] pt-3">
       <nav className="step-rail" aria-label="Creation steps">
-        {CREATION_STEPS.map((item, index) => (
+        {steps.map((item) => (
           <button
             key={item.id}
             type="button"
-            className={`step-pip${done[item.id] ? " is-done" : ""}`}
+            className={`step-pip${item.id === "grants" && grantsDone ? " is-done" : ""}`}
             aria-current={item.id === current.id ? "step" : undefined}
-            onClick={() => setStep(index)}
+            onClick={() => setStepId(item.id)}
           >
             {item.label}
           </button>
         ))}
       </nav>
-      <p className="step-kicker">Step {step + 1} of {CREATION_STEPS.length} · New {classDef.name}</p>
+      <p className="step-kicker">Step {steps.findIndex((step) => step.id === current.id) + 1} of {steps.length} · New {who}</p>
       <h3 className="step-title">{current.label}</h3>
+
+      {current.id === "species" ? (
+        <>
+          <p className="step-help">Species comes before class. It sets size, speed, traits, senses, and any skill the species text actually grants. Nothing is written until you accept the grants.</p>
+          <div className="pick-grid">
+            {speciesCatalog().map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={`pick-card${speciesId === entry.id ? " is-selected" : ""}`}
+                aria-pressed={speciesId === entry.id}
+                onClick={() => {
+                  setSpeciesId(entry.id);
+                  setSize("");
+                  setLineageId("");
+                  setSpellAbility("");
+                  setSpeciesSkill("");
+                  setFeat("");
+                  setFeatSkills([]);
+                  setLineageCantrip("Prestidigitation");
+                  setGrantsDone(false);
+                }}
+              >
+                <span className="pick-kicker">{entry.size === "choice" ? "Small or Medium" : entry.size} · {entry.speed} ft</span>
+                <span>{entry.name}</span>
+                <span className="pick-note">{entry.summary}</span>
+              </button>
+            ))}
+          </div>
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!species}
+              onClick={() => {
+                if (!species) return;
+                writeChoices((choices) => {
+                  choices.species = species.id;
+                  choices.speciesLineage = "";
+                  choices.speciesSize = "";
+                  choices.speciesSpellAbility = "";
+                  choices.speciesSkills = [];
+                  choices.speciesFeat = "";
+                  choices.speciesFeatSkills = [];
+                  choices.speciesCantrip = "";
+                  choices.speciesGranted = false;
+                }, species.name);
+                go("species", { ...build, speciesId: species.id, size: "", lineageId: "", spellAbility: "", skill: "", feat: "", featSkills: [], lineageCantrip: "Prestidigitation" });
+              }}
+            >
+              Use this species
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {current.id === "size" && species ? (
+        <>
+          <p className="step-help">{species.name} chooses Small or Medium. Speed stays {species.speed} feet.</p>
+          <div className="pick-grid">
+            {(["Medium", "Small"] as const).map((option) => (
+              <button key={option} type="button" className={`pick-card${size === option ? " is-selected" : ""}`} aria-pressed={size === option} onClick={() => setSize(option)}>
+                <span>{option}</span>
+              </button>
+            ))}
+          </div>
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={size !== "Small" && size !== "Medium"}
+              onClick={() => {
+                writeChoices((choices) => { choices.speciesSize = size; });
+                go("size", build);
+              }}
+            >
+              Use this size
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {current.id === "lineage" && species?.lineage ? (
+        <>
+          <p className="step-help">Choose one {species.lineage.label.toLowerCase()}. This is a species choice, not a typed note.</p>
+          <div className="pick-grid">
+            {species.lineage.options.map((option) => (
+              <button key={option.id} type="button" className={`pick-card${lineageId === option.id ? " is-selected" : ""}`} aria-pressed={lineageId === option.id} onClick={() => setLineageId(option.id)}>
+                <span>{option.name}</span>
+                <span className="pick-note">{option.detail}</span>
+              </button>
+            ))}
+          </div>
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!lineageOption(species, lineageId)}
+              onClick={() => {
+                writeChoices((choices) => { choices.speciesLineage = lineageId; });
+                go("lineage", build);
+              }}
+            >
+              Use this {species.lineage.label.toLowerCase()}
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {current.id === "casting" ? (
+        <>
+          <p className="step-help">Species spells use Intelligence, Wisdom, or Charisma. Choose one.</p>
+          <div className="pick-grid">
+            {(["INT", "WIS", "CHA"] as const).map((key) => (
+              <button key={key} type="button" className={`pick-card${spellAbility === key ? " is-selected" : ""}`} aria-pressed={spellAbility === key} onClick={() => setSpellAbility(key)}>
+                <span>{ABILITY_LABEL[key]}</span>
+              </button>
+            ))}
+          </div>
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!spellAbility}
+              onClick={() => {
+                writeChoices((choices) => { choices.speciesSpellAbility = spellAbility; });
+                go("casting", build);
+              }}
+            >
+              Use this ability
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {current.id === "speciesSkill" && species?.skill ? (
+        <>
+          <p className="step-help">
+            {species.skill.options.length
+              ? `${species.name} grants one of ${species.skill.options.join(", ")}. It is not a class skill pick.`
+              : `${species.name} grants one skill of your choice. It is not a class skill pick.`}
+          </p>
+          <div className="chip-row">
+            {(species.skill.options.length ? species.skill.options : SKILL_LIST).map((name) => (
+              <button key={name} type="button" className="pick-chip" aria-pressed={speciesSkill.toLowerCase() === name.toLowerCase()} onClick={() => setSpeciesSkill(name)}>
+                {name}
+              </button>
+            ))}
+          </div>
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!speciesSkill}
+              onClick={() => {
+                writeChoices((choices) => { choices.speciesSkills = speciesSkill ? [speciesSkill] : []; });
+                go("speciesSkill", build);
+              }}
+            >
+              Use this skill
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {current.id === "feat" ? (
+        <>
+          <p className="step-help">Human Versatile is one origin feat. Skilled is the feat the species text recommends.</p>
+          <div className="pick-grid">
+            {originFeats.map((item) => (
+              <button key={item.name} type="button" className={`pick-card${feat === item.name ? " is-selected" : ""}`} aria-pressed={feat === item.name} onClick={() => setFeat(item.name)}>
+                <span>{item.name}</span>
+                {item.detail ? <span className="pick-note">{item.detail}</span> : null}
+              </button>
+            ))}
+          </div>
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!feat}
+              onClick={() => {
+                writeChoices((choices) => { choices.speciesFeat = feat; });
+                go("feat", build);
+              }}
+            >
+              Use this feat
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {current.id === "featSkills" ? (
+        <>
+          <p className="step-help">Skilled grants three skills. {featSkills.length} of 3 selected. These are species grants, not class picks.{speciesSkill ? ` ${speciesSkill} is already the Skillful pick.` : ""}</p>
+          <div className="chip-row">
+            {SKILL_LIST.filter((name) => name.toLowerCase() !== speciesSkill.toLowerCase()).map((name) => {
+              const checked = featSkills.some((item) => item.toLowerCase() === name.toLowerCase());
+              return (
+                <button key={name} type="button" className="pick-chip" aria-pressed={checked} disabled={!checked && featSkills.length >= 3} onClick={() => toggleFeatSkill(name)}>
+                  {name}
+                </button>
+              );
+            })}
+          </div>
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={featSkills.length !== 3}
+              onClick={() => {
+                writeChoices((choices) => { choices.speciesFeatSkills = featSkills; });
+                go("featSkills", build);
+              }}
+            >
+              Use these skills
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {current.id === "cantrip" ? (
+        <>
+          <p className="step-help">High Elf knows Prestidigitation, and can swap it for another Wizard cantrip. The chosen cantrip is a species spell, not a class cantrip.</p>
+          <div className="chip-row">
+            {wizardCantripNames().map((name) => (
+              <button key={name} type="button" className="pick-chip" aria-pressed={lineageCantrip.toLowerCase() === name.toLowerCase()} onClick={() => setLineageCantrip(name)}>
+                {name}
+              </button>
+            ))}
+          </div>
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!lineageCantrip}
+              onClick={() => {
+                writeChoices((choices) => { choices.speciesCantrip = lineageCantrip; });
+                go("cantrip", build);
+              }}
+            >
+              Use this cantrip
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {current.id === "class" ? (
+        <>
+          <p className="step-help">Class comes after species. Class skills are extra picks and do not spend a choice on a skill the species already granted.</p>
+          <div className="pick-grid">
+            {classCatalog().map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={`pick-card${classId === entry.id ? " is-selected" : ""}`}
+                aria-pressed={classId === entry.id}
+                onClick={() => {
+                  setClassId(entry.id);
+                  setLangs(creationProfile(entry.id)?.languages || []);
+                  writeChoices((choices) => { choices.classId = entry.id; }, undefined, entry.name);
+                  go("class", build);
+                }}
+              >
+                <span className="pick-kicker">d{entry.hitDie}</span>
+                <span>{entry.name}</span>
+                <span className="pick-note">{entry.primaryAbilityText}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
 
       {current.id === "scores" ? (
         scoresDone ? (
           <p className="guide-done">Scores saved ({data.abilities.map((ability) => `${ability.key} ${ability.score}`).join(", ")}). {saves} saving throws are marked.</p>
+        ) : !chosenClass || !kit ? (
+          <p className="step-help">Choose a class before ability scores.</p>
         ) : (
           <>
             <p className="step-help">
-              Primary ability: {classDef.primaryAbilityText}. Place the highest score there if you want the suggested spread. Nothing is written until you accept it.
+              Primary ability: {chosenClass.primaryAbilityText}. Place the highest score there if you want the suggested spread. Nothing is written until you accept it.
             </p>
             {pool ? (
               <>
@@ -225,28 +572,15 @@ export function CharacterCreator({
                     type="button"
                     className="btn"
                     onClick={() => {
-                      setSlots(suggestedPlacement(classDef.primaryAbilities, pool));
+                      setSlots(suggestedPlacement(chosenClass.primaryAbilities, pool));
                       setArmed(null);
                       setScoreNote("Suggestion filled in. Accept it, or move the numbers first.");
                     }}
                   >
                     Suggest a placement
                   </button>
-                  <button type="button" className="btn" onClick={acceptScores}>
-                    Accept these scores
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => {
-                      setPool(null);
-                      setSlots([]);
-                      setArmed(null);
-                      setScoreNote("");
-                    }}
-                  >
-                    Start over
-                  </button>
+                  <button type="button" className="btn" onClick={acceptScores}>Accept these scores</button>
+                  <button type="button" className="btn" onClick={() => { setPool(null); setSlots([]); setArmed(null); setScoreNote(""); }}>Start over</button>
                 </div>
               </>
             ) : (
@@ -274,27 +608,89 @@ export function CharacterCreator({
         )
       ) : null}
 
+      {current.id === "grants" ? (
+        <>
+          <p className="step-help">These are already granted by {species?.name || "the species"}. Accept them onto the sheet. Class skills come next and do not spend a pick on a skill listed here.</p>
+          {blockers.length ? <p className="step-note">{blockers.join(" ")}</p> : null}
+          {preview ? (
+            <div className="pick-grid">
+              <div className="pick-card is-static">
+                <span className="pick-kicker">Species</span>
+                <span>{preview.name}</span>
+                <span className="pick-note">{preview.size ? `${preview.size}. ` : ""}Speed {preview.speed} feet.{preview.darkvision ? ` Darkvision ${preview.darkvision} feet.` : " No darkvision."}{preview.languages.length ? "" : " No extra language."}</span>
+              </div>
+              {preview.skills.map((skill) => (
+                <div key={skill.name} className="pick-card is-static">
+                  <span className="pick-kicker">Skill from {preview.name}</span>
+                  <span>{skill.name}</span>
+                </div>
+              ))}
+              {preview.skills.length === 0 ? (
+                <div className="pick-card is-static">
+                  <span className="pick-kicker">Skills</span>
+                  <span>No skill from this species</span>
+                </div>
+              ) : null}
+              {preview.spells.map((spell) => (
+                <div key={`${spell.tag}-${spell.name}`} className="pick-card is-static">
+                  <span className="pick-kicker">{spell.tag}</span>
+                  <span>{spell.name}</span>
+                </div>
+              ))}
+              {preview.traits.map((trait) => (
+                <div key={trait.title} className="pick-card is-static">
+                  <span>{trait.title}</span>
+                  <span className="pick-note">{trait.body}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {grantsDone ? <p className="guide-done">Species grants are on the sheet.</p> : null}
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={blockers.length > 0 || !preview}
+              onClick={() => {
+                if (!preview || blockers.length) return;
+                onPatch((draft) => {
+                  applySpeciesGrants(draft, build, chosenClass?.name || "");
+                });
+                setGrantsDone(true);
+                go("grants", build);
+              }}
+            >
+              Accept species grants
+            </button>
+          </div>
+        </>
+      ) : null}
+
       {current.id === "skills" ? (
         skillsDone ? (
-          <p className="guide-done">Skill proficiencies saved{skills.length ? `: ${skills.join(", ")}` : ""}.</p>
+          <p className="guide-done">Class skills saved{skills.length ? `: ${skills.join(", ")}` : ""}.{preview?.skills.length ? ` ${preview.skills.map((skill) => skill.name).join(", ")} stayed proficient from ${preview.name}.` : ""}</p>
+        ) : !kit || !offer || !chosenClass ? (
+          <p className="step-help">Choose a class before class skills.</p>
         ) : (
           <>
             <p className="step-help">
-              Choose {kit.skillCount}
-              {kit.skills.length === 0 ? " skills. A bard may choose any skill." : ` from the ${classDef.name} list.`} {skills.length} of {kit.skillCount} selected.
+              Choose {offer.count}{kit.skills.length === 0 ? " skills. A bard may choose any skill." : ` from the ${chosenClass.name} list.`} {skills.length} of {offer.count} selected.
+              {preview?.skills.length ? ` ${preview.skills.map((skill) => skill.name).join(", ")} ${preview.skills.length === 1 ? "is" : "are"} already proficient from ${preview.name} and ${preview.skills.length === 1 ? "is" : "are"} not one of these picks.` : " This species did not grant a skill."}
             </p>
+            {preview?.skills.length ? (
+              <div className="chip-row">
+                {preview.skills.map((skill) => (
+                  <button key={skill.name} type="button" className="pick-chip" disabled aria-pressed="true">
+                    {skill.name} · from {preview.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <div className="chip-row">
-              {skillOptions.map((name) => {
+              {offer.options.map((name) => {
                 const checked = skills.some((item) => item.toLowerCase() === name.toLowerCase());
                 return (
-                  <button
-                    key={name}
-                    type="button"
-                    className="pick-chip"
-                    aria-pressed={checked}
-                    disabled={!checked && skills.length >= kit.skillCount}
-                    onClick={() => toggleSkill(name)}
-                  >
+                  <button key={name} type="button" className="pick-chip" aria-pressed={checked} disabled={!checked && skills.length >= offer.count} onClick={() => toggleSkill(name)}>
                     {name}
                   </button>
                 );
@@ -304,19 +700,21 @@ export function CharacterCreator({
               <button
                 type="button"
                 className="btn"
+                disabled={!grantsDone || skills.length !== offer.count}
                 onClick={() => {
-                  if (skills.length !== kit.skillCount) return;
+                  if (!grantsDone || skills.length !== offer.count) return;
                   onPatch((draft) => {
                     draft.skills = applySkillProficiencies(draft.skills, skills);
                   });
                   setSkillsDone(true);
-                  advance();
+                  go("skills", build);
                 }}
               >
-                Save skill proficiencies
+                Save class skills
               </button>
             </div>
-            {skills.length !== kit.skillCount ? <p className="guide-done">Pick {kit.skillCount} before saving.</p> : null}
+            {!grantsDone ? <p className="guide-done">Accept the species grants first.</p> : null}
+            {grantsDone && skills.length !== offer.count ? <p className="guide-done">Pick {offer.count} class skills before saving.</p> : null}
           </>
         )
       ) : null}
@@ -324,11 +722,13 @@ export function CharacterCreator({
       {current.id === "languages" ? (
         langsDone ? (
           <p className="guide-done">Languages saved. Common stays on the sheet.</p>
+        ) : !chosenClass || !kit ? (
+          <p className="step-help">Choose a class before languages.</p>
         ) : (
           <>
             <p className="step-help">
-              Common is already on the sheet. This checkout has no background list, so a background can be added later as a trait.
-              {kit.languages.length ? ` ${classDef.name} also grants ${kit.languages.join(" and ")}.` : " Add any other languages this character knows."}
+              Common is already on the sheet. The species in this SRD do not grant another language. This checkout has no background list, so a background can be added later as a trait.
+              {kit.languages.length ? ` ${chosenClass.name} also grants ${kit.languages.join(" and ")}.` : " Add any other languages this character knows."}
             </p>
             <div className="chip-row">
               {languageChoices.map((name) => {
@@ -341,25 +741,8 @@ export function CharacterCreator({
               })}
             </div>
             <div className="step-actions">
-              <input
-                className="spell-name min-w-[12rem] flex-1"
-                aria-label="Type a language"
-                placeholder="Or type a language"
-                value={typedLang}
-                onChange={(event) => setTypedLang(event.target.value)}
-              />
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  const name = typedLang.trim();
-                  if (!name) return;
-                  toggleLang(name);
-                  setTypedLang("");
-                }}
-              >
-                Add typed language
-              </button>
+              <input className="spell-name min-w-[12rem] flex-1" aria-label="Type a language" placeholder="Or type a language" value={typedLang} onChange={(event) => setTypedLang(event.target.value)} />
+              <button type="button" className="btn" onClick={() => { const name = typedLang.trim(); if (!name) return; toggleLang(name); setTypedLang(""); }}>Add typed language</button>
             </div>
             {langs.length ? <p className="guide-done">Will add: {langs.join(", ")}.</p> : null}
             <div className="step-actions">
@@ -367,11 +750,9 @@ export function CharacterCreator({
                 type="button"
                 className="btn"
                 onClick={() => {
-                  onPatch((draft) => {
-                    draft.languages = applyLanguages(draft.languages || [], langs);
-                  });
+                  onPatch((draft) => { draft.languages = applyLanguages(draft.languages || [], langs); });
                   setLangsDone(true);
-                  advance();
+                  go("languages", build);
                 }}
               >
                 Save languages
@@ -384,11 +765,13 @@ export function CharacterCreator({
       {current.id === "features" ? (
         featuresDone ? (
           <p className="guide-done">Level 1 features are on the sheet.</p>
+        ) : !chosenClass || !kit ? (
+          <p className="step-help">Choose a class before class features.</p>
         ) : (
           <>
-            <p className="step-help">Each feature is written into traits. A subclass is not level 1.</p>
+            <p className="step-help">Each class feature is one short line in traits. Species traits were written when you accepted the grants. A subclass is not level 1.</p>
             <div className="pick-grid">
-              {levelOneFeatureNotes(classDef).map((feature) => (
+              {levelOneFeatureNotes(chosenClass).map((feature) => (
                 <div key={feature.title} className="pick-card is-static">
                   <span>{feature.title}</span>
                   {feature.body ? <span className="pick-note">{feature.body}</span> : null}
@@ -400,16 +783,14 @@ export function CharacterCreator({
                 type="button"
                 className="btn"
                 onClick={() => {
-                  const notes = levelOneFeatureNotes(classDef);
+                  const notes = levelOneFeatureNotes(chosenClass);
                   onPatch((draft) => {
                     draft.traits = mergeLevelOneTraits(draft.traits || [], notes);
-                    const granted = notes
-                      .map((feature) => feature.title)
-                      .filter((title) => kit.languages.some((lang) => lang.toLowerCase() === title.toLowerCase()));
+                    const granted = notes.map((feature) => feature.title).filter((title) => kit.languages.some((lang) => lang.toLowerCase() === title.toLowerCase()));
                     if (granted.length) draft.languages = applyLanguages(draft.languages || [], granted);
                   });
                   setFeaturesDone(true);
-                  advance();
+                  go("features", build);
                 }}
               >
                 Write level 1 features
@@ -419,7 +800,7 @@ export function CharacterCreator({
         )
       ) : null}
 
-      {current.id === "gear" ? (
+      {current.id === "gear" && kit ? (
         <>
           <p className="step-help">
             Choose one SRD package. A gear package adds those items and its own GP. A GP option sets gold and adds no items. You do not get both.
@@ -445,24 +826,13 @@ export function CharacterCreator({
               />
             ))}
           </div>
-          {gearDone ? (
-            <p className="guide-done">Starting equipment saved ({gearDone}). Weapons from that package are attacks, and those weapons and armor are equipped. The other option was not added.</p>
-          ) : null}
+          {gearDone ? <p className="guide-done">Starting equipment saved ({gearDone}). Weapons from that package are attacks, and those weapons and armor are equipped. The other option was not added.</p> : null}
         </>
       ) : null}
 
       {finished ? (
         <div className="step-actions">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              setContinued(true);
-              onComplete?.();
-            }}
-          >
-            Continue to hit points
-          </button>
+          <button type="button" className="btn" onClick={() => { setContinued(true); onComplete?.(); }}>Continue to hit points</button>
         </div>
       ) : null}
     </div>

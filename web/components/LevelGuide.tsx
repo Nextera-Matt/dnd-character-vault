@@ -47,8 +47,9 @@ import {
   type ClassDef,
 } from "@/lib/classes";
 import { CharacterCreator } from "@/components/CharacterCreator";
-import { sheetNeedsCreation } from "@/lib/creation";
+import { opensCreator, sheetNeedsCreation } from "@/lib/creation";
 import { abilityScore, characterLevel, detectSheetClass, fmtMod, mod, normalizeSlots, rollDie } from "@/lib/sheet";
+import { detectSheetSpecies, speciesExtraHp, speciesLevelEvent } from "@/lib/species";
 import type { CharacterData, SpellCard } from "@/lib/types";
 
 const LEVEL_TIP = "Editing the subtitle does not level you up. Raising the level by 1 opens what you gain. Lowering it by 1 opens what to remove. Change one level at a time.";
@@ -280,6 +281,7 @@ export function ClassChoicePanel({
   const def = detected === "unknown" || detected === "ambiguous" ? undefined : classById(detected);
   const choices = readChoices(data.choices);
   const level = Math.max(1, characterLevel(data) || Number(data.vitals.level) || 1);
+  const blankStart = sheetNeedsCreation(data) && (characterLevel(data) == null || level <= 1);
   const row = def ? levelRow(def, level) : undefined;
   const gaps = def && isOwner ? choiceGaps(def, choices, level) : [];
   const cantripCount = def && row?.cantrips != null ? countedSpells(def.id, def.name, data.cantrips || [], "cantrip").length : 0;
@@ -293,13 +295,28 @@ export function ClassChoicePanel({
           {summary.join(" · ")}
         </p>
       ) : null}
-      {isOwner && !def ? (
+      {isOwner && !def && blankStart ? (
+        <div className="level-gain mt-3 p-4">
+          <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-base mb-1">Species and class</h2>
+          <p className="m-0 text-[var(--ink-dim)]">
+            A new sheet starts with species, then class. Species grants are accepted before class skills. A filled sheet is left as written.
+          </p>
+          <div className="pick-grid">
+            <button type="button" className="pick-card" onClick={onBeginLevelOne}>
+              <span className="pick-kicker">Species</span>
+              <span>Choose a species</span>
+              <span className="pick-note">Class is the next step. What the species gives is shown before skills and gear.</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {isOwner && !def && !blankStart ? (
         <div className="level-gain mt-3 p-4">
           <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-base mb-1">Choose a class</h2>
           <p className="m-0 text-[var(--ink-dim)]">
             {detected === "ambiguous"
               ? "This sheet names more than one class. Pick the table to use. Existing spells and traits stay."
-              : "Pick the SRD class this sheet uses. Existing spells and traits stay. A new sheet then opens the level 1 choices."}
+              : "Pick the SRD class this sheet uses. Existing spells and traits stay."}
           </p>
           <div className="pick-grid">
             {classCatalog().map((entry) => (
@@ -316,9 +333,6 @@ export function ClassChoicePanel({
                       draft.subtitle = /\bClass\b/.test(subtitle) ? subtitle.replace(/\bClass\b/, entry.name) : `${subtitle ? `${subtitle} · ` : ""}${entry.name}`;
                     }
                   });
-                  const existing = characterLevel(data);
-                  const blank = sheetNeedsCreation(data);
-                  if (blank && (existing == null || existing <= 1)) onBeginLevelOne();
                 }}
               >
                 <span className="pick-kicker">d{entry.hitDie}</span>
@@ -475,8 +489,8 @@ export function LevelGuide({
   const recordedIncrease = asiRecordedAt(choices, to);
   const increasePrompt = abilityIncreasePrompt(choices, to);
   const leavingIncrease = asiRecordedAt(choices, from);
-  const [creating] = useState(() => from < 1 && sheetNeedsCreation(data));
-  const [creationDone, setCreationDone] = useState(() => !(from < 1 && sheetNeedsCreation(data)));
+  const [creating] = useState(() => opensCreator(data, from));
+  const [creationDone, setCreationDone] = useState(() => !opensCreator(data, from));
   const [stepId, setStepId] = useState("hp");
   const [slotsDone, setSlotsDone] = useState(false);
   const [featQuery, setFeatQuery] = useState("");
@@ -517,11 +531,19 @@ export function LevelGuide({
     });
   }
 
+  const speciesNow = detectSheetSpecies({ subtitle: data.subtitle, choices });
+  const speciesEvent = speciesNow && !down ? speciesLevelEvent(speciesNow.id, choices.speciesLineage, to) : null;
+  const tough = speciesExtraHp(speciesNow?.id || "");
+
   if (!def || !row) {
     return (
       <section className="level-gain guide-flow mx-auto mt-4 max-w-[860px] p-4 text-left" aria-label="What you gain">
         <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-2xl mb-1">{down ? `What to check at level ${to}` : `What you gain at level ${to}`}</h2>
-        <p className="guide-done">Level {to} is saved. This sheet does not name one SRD class, so nothing else was changed. Pick a class, then step one level at a time.</p>
+        {creating ? (
+          <CharacterCreator data={data} onPatch={onPatch} onComplete={() => setCreationDone(true)} />
+        ) : (
+          <p className="guide-done">Level {to} is saved. This sheet does not name one SRD class, so nothing else was changed. Pick a class, then step one level at a time.</p>
+        )}
         <button type="button" className="btn mt-4" onClick={onClose}>Close</button>
       </section>
     );
@@ -573,7 +595,7 @@ export function LevelGuide({
         {down ? `What to remove from level ${from}` : `What you gain at level ${to}`}
       </h2>
       <p className="guide-done">
-        {def.name}. Hit die d{def.hitDie}. Primary ability: {def.primaryAbilityText}. {down ? `Checking the step down from level ${from}.` : `From level ${from || "a new sheet"}.`} Nothing else on the sheet changes until you accept it.
+        {speciesNow ? `${speciesNow.name} ${def.name}` : def.name}. Hit die d{def.hitDie}. Primary ability: {def.primaryAbilityText}. {down ? `Checking the step down from level ${from}.` : `From level ${from || "a new sheet"}.`} Nothing else on the sheet changes until you accept it.
       </p>
 
       {creating ? (
@@ -603,11 +625,11 @@ export function LevelGuide({
               {down ? (
                 hpTaken ? <p className="guide-done">Average gain subtracted.</p> : (
                   <>
-                    <p className="step-help">Remove the hit points you added at level {from}. The average was {average} (d{def.hitDie} average plus CON {fmtMod(conMod)}). Your roll may have been different.</p>
+                    <p className="step-help">Remove the hit points you added at level {from}. The average was {average} (d{def.hitDie} average plus CON {fmtMod(conMod)}).{tough ? " Dwarven Toughness added 1 more." : ""} Your roll may have been different.</p>
                     <div className="pick-grid">
-                      <button type="button" className="pick-card" onClick={() => { addHp(-average); moveStep(1); }}>
+                      <button type="button" className="pick-card" onClick={() => { addHp(-(average + tough)); moveStep(1); }}>
                         <span className="pick-kicker">Average</span>
-                        <span>Subtract average gain ({average})</span>
+                        <span>Subtract average gain ({average + tough})</span>
                       </button>
                     </div>
                   </>
@@ -615,22 +637,22 @@ export function LevelGuide({
               ) : from < 1 ? (
                 hpTaken ? <p className="guide-done">Level 1 hit points set.</p> : (
                   <>
-                    <p className="step-help">Level 1 hit points are the full d{def.hitDie} plus CON mod ({fmtMod(conMod)}) = {levelOneHp(def.hitDie, conMod)}.</p>
+                    <p className="step-help">Level 1 hit points are the full d{def.hitDie} plus CON mod ({fmtMod(conMod)}) = {levelOneHp(def.hitDie, conMod)}.{tough ? ` Dwarven Toughness adds ${tough}, for ${levelOneHp(def.hitDie, conMod) + tough}.` : ""}</p>
                     <div className="pick-grid">
-                      <button type="button" className="pick-card" onClick={() => { setLevelOne(levelOneHp(def.hitDie, conMod)); moveStep(1); }}>
+                      <button type="button" className="pick-card" onClick={() => { setLevelOne(levelOneHp(def.hitDie, conMod) + tough); moveStep(1); }}>
                         <span className="pick-kicker">Level 1</span>
-                        <span>Set level 1 hit points ({levelOneHp(def.hitDie, conMod)})</span>
+                        <span>Set level 1 hit points ({levelOneHp(def.hitDie, conMod) + tough})</span>
                       </button>
                     </div>
                   </>
                 )
               ) : hpTaken ? <p className="guide-done">Hit points added.</p> : (
                 <>
-                  <p className="step-help">One {def.name.toLowerCase()} hit die, d{def.hitDie} + CON mod. Average is {Math.floor(def.hitDie / 2) + 1} + CON ({fmtMod(conMod)}) = {average}.</p>
+                  <p className="step-help">One {def.name.toLowerCase()} hit die, d{def.hitDie} + CON mod. Average is {Math.floor(def.hitDie / 2) + 1} + CON ({fmtMod(conMod)}) = {average}.{tough ? ` Dwarven Toughness adds ${tough} more.` : ""}</p>
                   <div className="pick-grid">
-                    <button type="button" className="pick-card" onClick={() => { addHp(average); moveStep(1); }}>
+                    <button type="button" className="pick-card" onClick={() => { addHp(average + tough); moveStep(1); }}>
                       <span className="pick-kicker">Average</span>
-                      <span>Take average ({average})</span>
+                      <span>Take average ({average + tough})</span>
                     </button>
                     <button type="button" className="pick-card" onClick={() => setHpDie(rollDie(def.hitDie))}>
                       <span className="pick-kicker">Roll</span>
@@ -638,9 +660,9 @@ export function LevelGuide({
                       <span className="pick-note">{hpDie == null ? "Then add the roll and Constitution." : `Rolled ${hpDie}.`}</span>
                     </button>
                     {hpDie != null ? (
-                      <button type="button" className="pick-card" onClick={() => { addHp(hpDie + conMod); moveStep(1); }}>
+                      <button type="button" className="pick-card" onClick={() => { addHp(hpDie + conMod + tough); moveStep(1); }}>
                         <span className="pick-kicker">Add the roll</span>
-                        <span>Add {hpDie} + CON mod = {hpDie + conMod}</span>
+                        <span>Add {hpDie} + CON mod{tough ? " + Dwarven Toughness" : ""} = {hpDie + conMod + tough}</span>
                       </button>
                     ) : null}
                   </div>
@@ -876,6 +898,53 @@ export function LevelGuide({
                       {feature.nextStep ? <span className="pick-note">{feature.nextStep}</span> : null}
                     </div>
                   ))}
+                </div>
+              ) : null}
+              {speciesEvent ? (
+                <div className="pick-grid">
+                  <div className="pick-card is-static">
+                    <span className="pick-kicker">{speciesNow?.name}</span>
+                    <span>{speciesEvent.title}</span>
+                    <span className="pick-note">{speciesEvent.body}</span>
+                    {speciesEvent.spells.length ? (
+                      <button
+                        type="button"
+                        className="btn mt-3"
+                        onClick={() => onPatch((draft) => {
+                          const ability = readChoices(draft.choices).speciesSpellAbility;
+                          const casting = ability === "INT" || ability === "WIS" || ability === "CHA" ? ability : def.spellcastingAbility;
+                          for (const spell of speciesEvent.spells) {
+                            const list = spell.list === "cantrips" ? "cantrips" : "prepared";
+                            const cards = Array.isArray(draft[list]) ? draft[list] : [];
+                            if (cards.some((card) => (card.name || "").toLowerCase() === spell.name.toLowerCase())) continue;
+                            const card = makeSpellCard(spell.name, spell.tag, spell.level, draft.abilities, Number(draft.vitals.prof) || 0, casting);
+                            if (!card) continue;
+                            card.tag = spell.tag;
+                            draft[list] = [...cards, card as SpellCard];
+                          }
+                        })}
+                      >
+                        Add {speciesEvent.spells.map((spell) => spell.name).join(", ")}
+                      </button>
+                    ) : null}
+                    {speciesEvent.trait && data.traits.some((trait) => trait.title.toLowerCase() === speciesEvent.trait?.title.toLowerCase()) ? (
+                      <p className="guide-done">Already on the sheet.</p>
+                    ) : null}
+                    {speciesEvent.trait && !data.traits.some((trait) => trait.title.toLowerCase() === speciesEvent.trait?.title.toLowerCase()) ? (
+                      <button
+                        type="button"
+                        className="btn mt-3"
+                        onClick={() => onPatch((draft) => {
+                          const trait = speciesEvent.trait;
+                          if (!trait) return;
+                          if ((draft.traits || []).some((row) => row.title.toLowerCase() === trait.title.toLowerCase())) return;
+                          draft.traits = [...(draft.traits || []), { title: trait.title, body: trait.body, source: `species:${speciesNow?.id || ""}` }];
+                        })}
+                      >
+                        Write {speciesEvent.trait.title}
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
               {!down && milestones ? <p className="guide-done">Next milestones. {milestones}</p> : null}

@@ -24,8 +24,10 @@ registerHooks({
 
 const classes = await import("../web/lib/classes.ts");
 const creation = await import("../web/lib/creation.ts");
+const species = await import("../web/lib/species.ts");
+const sheet = await import("../web/lib/sheet.ts");
 
-const { classById, classCatalog, suggestAsi } = classes;
+const { classById, classCatalog, countedSpells, suggestAsi } = classes;
 const {
   standardArray,
   rollAbilitySet,
@@ -36,7 +38,20 @@ const {
   sheetNeedsCreation,
   creationProfile,
   levelOneFeatureNotes,
+  classSkillOffer,
+  opensCreator,
 } = creation;
+const {
+  applySpeciesGrants,
+  detectSheetSpecies,
+  originFeatNames,
+  resolveSpeciesGrants,
+  speciesCatalog,
+  speciesClassSubtitle,
+  speciesLevelEvent,
+  wizardCantripNames,
+} = species;
+const { hasElvenLineage } = sheet;
 
 function blankAbilities() {
   return ["STR", "DEX", "CON", "INT", "WIS", "CHA"].map((key) => ({ key, score: 10, save: false }));
@@ -152,6 +167,141 @@ test("every class offers a gear package and a separate GP pile, and a filled she
   assert.equal(sheetNeedsCreation(blankSheet({ attacks: [{ name: "Spear", bonus: "+4", damage: "1d6" }] })), false);
   assert.equal(sheetNeedsCreation(blankSheet({ prepared: [{ name: "Shield" }] })), false);
   assert.equal(sheetNeedsCreation(blankSheet({ cantrips: [{ name: "Mage Hand" }] })), false);
+});
+
+function speciesSheet(overrides = {}) {
+  return {
+    subtitle: "Species &middot; Class &middot; Background",
+    vitals: { speed: 30, prof: 2 },
+    abilities: blankAbilities(),
+    skills: [{ name: "Skill", val: "+0", proficient: false }],
+    languages: ["Common"],
+    traits: [{ title: "New Trait", body: "Describe what it does." }],
+    cantrips: [],
+    prepared: [],
+    choices: {},
+    ...overrides,
+  };
+}
+
+test("choosing Human records the chosen skill as a species grant", () => {
+  const draft = speciesSheet();
+  const before = draft.abilities.map((ability) => ability.score);
+  const result = applySpeciesGrants(draft, { speciesId: "human", size: "Medium", skill: "Perception", feat: "Alert" }, "Fighter");
+  assert.ok(result);
+  assert.deepEqual(result.skills.map((skill) => skill.name), ["Perception"]);
+  assert.equal(result.languages.length, 0);
+  const perception = draft.skills.find((skill) => skill.name === "Perception");
+  assert.ok(perception);
+  assert.equal(perception.proficient, true);
+  assert.equal(perception.source, "species:human");
+  assert.equal(draft.skills.filter((skill) => skill.proficient).length, 1);
+  assert.equal(draft.choices.species, "human");
+  assert.equal(draft.choices.speciesSkills[0], "Perception");
+  assert.equal(draft.vitals.speed, 30);
+  assert.equal(draft.traits.some((trait) => trait.title === "Skillful" && /Perception/.test(trait.body)), true);
+  assert.equal(draft.subtitle, "Human Fighter &middot; Background");
+  assert.deepEqual(draft.abilities.map((ability) => ability.score), before);
+
+  const refused = speciesSheet();
+  applySpeciesGrants(refused, { speciesId: "human", size: "Medium", skill: "Thievery", feat: "Alert" }, "Fighter");
+  assert.equal(refused.skills.some((skill) => skill.proficient), false);
+});
+
+test("a species with no skill grant does not mark a skill", () => {
+  for (const speciesId of ["halfling", "dwarf", "orc", "goliath", "dragonborn"]) {
+    const draft = speciesSheet();
+    const result = applySpeciesGrants(draft, {
+      speciesId,
+      lineageId: speciesId === "dragonborn" ? "red" : speciesId === "goliath" ? "stone" : "",
+    });
+    assert.ok(result, speciesId);
+    assert.deepEqual(result.skills, [], speciesId);
+    assert.equal(draft.skills.some((skill) => skill.proficient), false, speciesId);
+    assert.deepEqual(draft.languages, ["Common"], speciesId);
+    assert.equal(draft.languages.includes("Dwarvish"), false, speciesId);
+  }
+  const halfling = resolveSpeciesGrants({ speciesId: "halfling" });
+  assert.equal(halfling.darkvision, null);
+  assert.equal(halfling.traits.some((trait) => trait.title === "Darkvision"), false);
+  assert.equal(resolveSpeciesGrants({ speciesId: "aasimar" }), null);
+  assert.deepEqual(speciesCatalog().map((entry) => entry.id), [
+    "dragonborn",
+    "dwarf",
+    "elf",
+    "gnome",
+    "goliath",
+    "halfling",
+    "human",
+    "orc",
+    "tiefling",
+  ]);
+});
+
+test("elf skill choice is only the three senses, and class skill count excludes a species skill", () => {
+  const draft = speciesSheet();
+  applySpeciesGrants(draft, {
+    speciesId: "elf",
+    lineageId: "high-elf",
+    spellAbility: "CHA",
+    skill: "Athletics",
+    lineageCantrip: "Prestidigitation",
+  }, "Sorcerer");
+  assert.equal(draft.skills.some((skill) => skill.proficient), false);
+  assert.equal(draft.cantrips.some((spell) => spell.name === "Detect Magic"), false);
+
+  const granted = speciesSheet();
+  applySpeciesGrants(granted, {
+    speciesId: "elf",
+    lineageId: "high-elf",
+    spellAbility: "CHA",
+    skill: "Perception",
+    lineageCantrip: "Prestidigitation",
+  }, "Sorcerer");
+  assert.equal(granted.skills.find((skill) => skill.name === "Perception")?.proficient, true);
+  assert.equal(granted.skills.filter((skill) => skill.proficient).length, 1);
+  assert.equal(granted.cantrips.some((spell) => spell.name === "Prestidigitation" && spell.tag === "Species · Elven Lineage"), true);
+  assert.equal(countedSpells("sorcerer", "Sorcerer", granted.cantrips, "cantrip").length, 0);
+  assert.equal(granted.subtitle, "Elf Sorcerer &middot; Background");
+
+  const fighter = creationProfile("fighter");
+  const offer = classSkillOffer(fighter, ["Perception"]);
+  assert.equal(offer.count, fighter.skillCount);
+  assert.equal(offer.count, 2);
+  assert.equal(offer.options.includes("Perception"), false);
+  assert.equal(offer.options.length, fighter.skills.length - 1);
+  assert.deepEqual(offer.grantedOnList, ["Perception"]);
+});
+
+test("a filled sheet does not enter the creator, and a written subtitle stays", () => {
+  assert.equal(opensCreator(blankSheet(), 0), true);
+  assert.equal(opensCreator(blankSheet(), 2), false);
+  const caelric = blankSheet({
+    subtitle: "Elf Sorcerer &middot; Shadow Magic &middot; Sage",
+    abilities: assignAbilityScores(blankAbilities(), { STR: 8, DEX: 14, CON: 15, INT: 11, WIS: 12, CHA: 15 }),
+    gear: ["Spear"],
+    cantrips: [{ name: "Prestidigitation", tag: "Elven Lineage" }],
+    traits: [{ title: "Elven Lineage", body: "Prestidigitation cantrip." }],
+  });
+  assert.equal(sheetNeedsCreation(caelric), false);
+  assert.equal(opensCreator(caelric, 0), false);
+  assert.equal(speciesClassSubtitle(caelric.subtitle, "Human", "Fighter"), caelric.subtitle);
+  assert.equal(detectSheetSpecies(caelric)?.id, "elf");
+  assert.equal(hasElvenLineage({ choices: { species: "elf", speciesLineage: "high-elf" } }), true);
+  assert.equal(hasElvenLineage({ choices: { species: "elf", speciesLineage: "drow" } }), false);
+  assert.equal(hasElvenLineage(caelric), true);
+  assert.equal(hasElvenLineage({ choices: { species: "human" }, traits: caelric.traits }), false);
+  const levelThree = speciesLevelEvent("elf", "high-elf", 3);
+  assert.equal(levelThree.spells[0].name, "Detect Magic");
+  assert.equal(levelThree.spells[0].tag, "Species · Elven Lineage");
+  assert.equal(speciesLevelEvent("elf", "", 3).spells.length, 0);
+  const wizard = classById("wizard");
+  assert.deepEqual(
+    wizardCantripNames(),
+    wizard.spells.filter((spell) => spell.level === 0).map((spell) => spell.name),
+  );
+  const feats = classes.featChoices("asi").filter((feat) => feat.category === "Origin").map((feat) => feat.name);
+  assert.deepEqual(originFeatNames(), feats);
 });
 
 test("ability suggestions follow that class's primary ability", () => {

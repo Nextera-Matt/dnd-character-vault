@@ -10,11 +10,13 @@ export type Skill = {
   proficient?: boolean;
   expertise?: boolean;
   override?: boolean;
+  source?: string;
 };
 
 export type Trait = {
   title: string;
   body: string;
+  source?: string;
 };
 
 export type SpellCard = {
