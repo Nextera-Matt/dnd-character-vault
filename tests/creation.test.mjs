@@ -40,6 +40,8 @@ const {
   levelOneFeatureNotes,
   classSkillOffer,
   opensCreator,
+  finishedCharacterName,
+  acceptCharacterName,
 } = creation;
 const {
   applySpeciesGrants,
@@ -302,6 +304,37 @@ test("a filled sheet does not enter the creator, and a written subtitle stays", 
   );
   const feats = classes.featChoices("asi").filter((feat) => feat.category === "Origin").map((feat) => feat.name);
   assert.deepEqual(originFeatNames(), feats);
+});
+
+test("a blank or placeholder name is not finished, and a typed name is stored", () => {
+  assert.equal(finishedCharacterName(""), null);
+  assert.equal(finishedCharacterName("   "), null);
+  assert.equal(finishedCharacterName("Character"), null);
+  assert.equal(finishedCharacterName("character"), null);
+  assert.equal(finishedCharacterName("New Character"), null);
+  assert.equal(finishedCharacterName("Unnamed"), null);
+  const draft = { charName: "New Character" };
+  assert.equal(acceptCharacterName(draft, ""), false);
+  assert.equal(acceptCharacterName(draft, "Character"), false);
+  assert.equal(draft.charName, "New Character");
+  assert.equal(acceptCharacterName(draft, "  Mira Thorn  "), true);
+  assert.equal(draft.charName, "Mira Thorn");
+
+  const namedBlank = blankSheet({ charName: "Mira Thorn" });
+  assert.equal(opensCreator(namedBlank, 0), true);
+  assert.equal(namedBlank.charName, "Mira Thorn");
+
+  const caelric = blankSheet({
+    charName: "Caelric Duskmere",
+    abilities: assignAbilityScores(blankAbilities(), { STR: 8, DEX: 14, CON: 15, INT: 11, WIS: 12, CHA: 15 }),
+    gear: ["Spear"],
+    cantrips: [{ name: "Prestidigitation", tag: "Elven Lineage" }],
+  });
+  assert.equal(sheetNeedsCreation(caelric), false);
+  assert.equal(opensCreator(caelric, 0), false);
+  assert.equal(caelric.charName, "Caelric Duskmere");
+  assert.equal(acceptCharacterName(caelric, "Character"), false);
+  assert.equal(caelric.charName, "Caelric Duskmere");
 });
 
 test("ability suggestions follow that class's primary ability", () => {

@@ -11,8 +11,10 @@ import {
   assignAbilityScores,
   assignmentFromSlots,
   attackForWeapon,
+  acceptCharacterName,
   classSkillOffer,
   creationProfile,
+  finishedCharacterName,
   levelOneFeatureNotes,
   mergeLevelOneTraits,
   rollAbilitySet,
@@ -38,7 +40,7 @@ import {
 import type { CharacterData } from "@/lib/types";
 
 function stepsFor(species: SpeciesDef | undefined, build: SpeciesBuild): { id: string; label: string }[] {
-  const steps = [{ id: "species", label: "Species" }];
+  const steps = [{ id: "species", label: "Name" }];
   if (species?.size === "choice") steps.push({ id: "size", label: "Size" });
   if (species?.lineage) steps.push({ id: "lineage", label: species.lineage.label });
   if (species?.spellAbility) steps.push({ id: "casting", label: "Casting" });
@@ -92,16 +94,22 @@ export function CharacterCreator({
   const [langsDone, setLangsDone] = useState(false);
   const [featuresDone, setFeaturesDone] = useState(false);
   const [gearDone, setGearDone] = useState("");
-  const [stepId, setStepId] = useState(() => nextCreationStep({
-    speciesId: saved.species,
-    size: saved.speciesSize,
-    lineageId: saved.speciesLineage,
-    spellAbility: saved.speciesSpellAbility,
-    skill: saved.speciesSkills[0] || "",
-    feat: saved.speciesFeat,
-    featSkills: saved.speciesFeatSkills,
-    lineageCantrip: saved.speciesCantrip,
-  }, saved.classId || classDef?.id || "", saved.speciesGranted));
+  const [name, setName] = useState(() => finishedCharacterName(data.charName) || "");
+  const [savedName, setSavedName] = useState(() => finishedCharacterName(data.charName) || "");
+  const [nameNote, setNameNote] = useState("");
+  const [stepId, setStepId] = useState(() => {
+    const resume = nextCreationStep({
+      speciesId: saved.species,
+      size: saved.speciesSize,
+      lineageId: saved.speciesLineage,
+      spellAbility: saved.speciesSpellAbility,
+      skill: saved.speciesSkills[0] || "",
+      feat: saved.speciesFeat,
+      featSkills: saved.speciesFeatSkills,
+      lineageCantrip: saved.speciesCantrip,
+    }, saved.classId || classDef?.id || "", saved.speciesGranted);
+    return finishedCharacterName(data.charName) ? resume : "species";
+  });
   const [continued, setContinued] = useState(false);
 
   const species = speciesById(speciesId);
@@ -124,7 +132,25 @@ export function CharacterCreator({
     ...LANGUAGE_LIST.filter((name) => name !== "Common" && !(kit?.languages || []).some((lang) => lang.toLowerCase() === name.toLowerCase())),
   ];
   const originFeats = featChoices("asi").filter((item) => item.category === "Origin" && originFeatNames().some((name) => name.toLowerCase() === item.name.toLowerCase()));
-  const who = [species?.name, chosenClass?.name].filter(Boolean).join(" ") || "character";
+  const typedName = finishedCharacterName(name);
+  const who = typedName || [species?.name, chosenClass?.name].filter(Boolean).join(" ") || "character";
+
+  function commitName(): string | null {
+    const accepted = finishedCharacterName(name);
+    if (!accepted) {
+      setNameNote('Type a name before the next step. "Character" and a blank name stay here.');
+      setStepId("species");
+      return null;
+    }
+    if (savedName !== accepted) {
+      onPatch((draft) => {
+        acceptCharacterName(draft, name);
+      });
+      setSavedName(accepted);
+    }
+    setNameNote("");
+    return accepted;
+  }
 
   function go(from: string, nextBuild: SpeciesBuild) {
     const list = stepsFor(speciesById(nextBuild.speciesId), nextBuild);
@@ -234,18 +260,48 @@ export function CharacterCreator({
             type="button"
             className={`step-pip${item.id === "grants" && grantsDone ? " is-done" : ""}`}
             aria-current={item.id === current.id ? "step" : undefined}
-            onClick={() => setStepId(item.id)}
+            onClick={() => {
+              if (item.id !== "species" && !commitName()) return;
+              setStepId(item.id);
+            }}
           >
             {item.label}
           </button>
         ))}
       </nav>
       <p className="step-kicker">Step {steps.findIndex((step) => step.id === current.id) + 1} of {steps.length} · New {who}</p>
-      <h3 className="step-title">{current.label}</h3>
+      <h3 className="step-title">{current.id === "species" ? "Name and species" : current.label}</h3>
 
       {current.id === "species" ? (
         <>
-          <p className="step-help">Species comes before class. It sets size, speed, traits, senses, and any skill the species text actually grants. Nothing is written until you accept the grants.</p>
+          <p className="step-help">Start with the name, then the species, before class, scores, skills, or gear. Species sets size, speed, traits, senses, and any skill the species text actually grants. Nothing from the species is written until you accept the grants.</p>
+          <label className="mt-4 block">
+            <span className="step-kicker">Name</span>
+            <input
+              className="mt-1 block w-full border-0 border-b-2 border-[var(--gold)] bg-transparent py-2 font-[family-name:var(--font-cinzel)] text-[clamp(1.8rem,5vw,2.75rem)] leading-tight text-[var(--ink)] outline-none placeholder:text-[var(--ink-dim)]"
+              aria-label="Character name"
+              placeholder="Character"
+              autoComplete="off"
+              maxLength={80}
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                setNameNote("");
+              }}
+            />
+          </label>
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                commitName();
+              }}
+            >
+              Save name
+            </button>
+          </div>
+          {nameNote ? <p className="step-note">{nameNote}</p> : null}
           <div className="pick-grid">
             {speciesCatalog().map((entry) => (
               <button
@@ -275,9 +331,9 @@ export function CharacterCreator({
             <button
               type="button"
               className="btn"
-              disabled={!species}
+              disabled={!species || !typedName}
               onClick={() => {
-                if (!species) return;
+                if (!species || !commitName()) return;
                 writeChoices((choices) => {
                   choices.species = species.id;
                   choices.speciesLineage = "";

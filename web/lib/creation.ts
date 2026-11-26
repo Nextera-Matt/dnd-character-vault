@@ -502,6 +502,22 @@ export function applyStartingPackage(
 
 const PLACEHOLDER_GEAR = /^(starting item|new item)$/i;
 const PLACEHOLDER_ATTACK = /^(new attack)$/i;
+const PLACEHOLDER_NAME = /^(character|new character|unnamed)$/i;
+
+/** A blank sheet name, or the "Character" placeholder, is not a name the player chose. */
+export function finishedCharacterName(typed: string | null | undefined): string | null {
+  const trimmed = (typed ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!trimmed || PLACEHOLDER_NAME.test(trimmed)) return null;
+  return trimmed;
+}
+
+/** Writes charName when the typed name is finished. A placeholder or blank leaves the sheet unchanged. */
+export function acceptCharacterName(draft: { charName: string }, typed: string): boolean {
+  const name = finishedCharacterName(typed);
+  if (!name) return false;
+  draft.charName = name;
+  return true;
+}
 
 export function sheetNeedsCreation(data: {
   abilities?: { key: string; score: number }[];
