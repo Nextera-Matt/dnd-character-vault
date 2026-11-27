@@ -6,7 +6,28 @@ on:
 
 jobs:
   test:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: API
+            file: tests/api.test.js
+          - name: Sheet
+            file: tests/sheet.test.mjs
+          - name: Level up
+            file: tests/level-up.test.mjs
+          - name: Creation
+            file: tests/creation.test.mjs
+          - name: Gear
+            file: tests/gear.test.mjs
+          - name: Grid
+            file: tests/grid.test.mjs
+          - name: Conditions
+            file: tests/conditions.test.mjs
+            node-path: tests/node_modules_cache/node_modules
+
     steps:
       - uses: actions/checkout@v4
 
@@ -15,93 +36,38 @@ jobs:
           node-version: "22"
 
       - name: Install test dependencies
-        id: deps
         working-directory: tests/node_modules_cache
         run: npm install
 
-      - name: API
-        id: api
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: node --experimental-strip-types --test tests/api.test.js
-
-      - name: Sheet
-        id: sheet
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: node --experimental-strip-types --test tests/sheet.test.mjs
-
-      - name: Level up
-        id: level-up
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: node --experimental-strip-types --test tests/level-up.test.mjs
-
-      - name: Creation
-        id: creation
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: node --experimental-strip-types --test tests/creation.test.mjs
-
-      - name: Gear
-        id: gear
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: node --experimental-strip-types --test tests/gear.test.mjs
-
-      - name: Grid
-        id: grid
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: node --experimental-strip-types --test tests/grid.test.mjs
-
-      - name: Conditions
-        id: conditions
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+      - name: Run ${{ matrix.name }}
         env:
-          NODE_PATH: tests/node_modules_cache/node_modules
-        run: node --experimental-strip-types --test tests/conditions.test.mjs
+          NODE_PATH: ${{ matrix.node-path }}
+        run: node --experimental-strip-types --test ${{ matrix.file }}
 
-      - name: server.js syntax
-        id: syntax-server
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+  syntax:
+    name: Syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: server.js
         run: node -c server.js
 
-      - name: default-template.js syntax
-        id: syntax-template
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+      - name: default-template.js
         run: node -c default-template.js
 
-      - name: character-data.js syntax
-        id: syntax-character
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+      - name: character-data.js
         run: node -c character-data.js
 
-      - name: session-live.js syntax
-        id: syntax-live
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+      - name: session-live.js
         run: node -c session-live.js
 
-      - name: All suites passed
-        if: always()
-        run: |
-          set -euo pipefail
-          fail=0
-          check() {
-            echo "$1: $2"
-            if [ "$2" != "success" ]; then
-              fail=1
-            fi
-          }
-          check "API" "${{ steps.api.outcome }}"
-          check "Sheet" "${{ steps.sheet.outcome }}"
-          check "Level up" "${{ steps.level-up.outcome }}"
-          check "Creation" "${{ steps.creation.outcome }}"
-          check "Gear" "${{ steps.gear.outcome }}"
-          check "Grid" "${{ steps.grid.outcome }}"
-          check "Conditions" "${{ steps.conditions.outcome }}"
-          check "server.js syntax" "${{ steps.syntax-server.outcome }}"
-          check "default-template.js syntax" "${{ steps.syntax-template.outcome }}"
-          check "character-data.js syntax" "${{ steps.syntax-character.outcome }}"
-          check "session-live.js syntax" "${{ steps.syntax-live.outcome }}"
-          exit "$fail"
-
   deploy:
-    needs: test
+    needs: [test, syntax]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
