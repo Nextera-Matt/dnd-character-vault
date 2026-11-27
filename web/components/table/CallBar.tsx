@@ -65,6 +65,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   const [musicOn, setMusicOn] = useState<Record<number, boolean>>({});
   const onMusicActive = useRef<(active: boolean) => void>(() => undefined);
   const onMusicTitle = useRef<(title: string | null) => void>(() => undefined);
+  const musicTitleRef = useRef<string | null>(null);
   const music = useLocalMusic({
     onActive: (active) => onMusicActive.current(active),
     onTitle: (title) => onMusicTitle.current(title),
@@ -76,11 +77,9 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   const localRef = useRef<MediaStream | null>(null);
   const pcs = useRef(new Map<number, RTCPeerConnection>());
   const makingOffer = useRef(new Set<number>());
+  const settling = useRef(new Set<number>());
   const deferNegotiate = useRef(new Set<number>());
-  const ignoreOffer = useRef(new Set<number>());
-  const outboundIce = useRef(new Map<number, RTCIceCandidateInit[]>());
   const inboundIce = useRef(new Map<number, RTCIceCandidateInit[]>());
-  const negotiateChain = useRef(new Map<number, Promise<void>>());
   const signalChain = useRef(new Map<number, Promise<void>>());
   const remoteAudio = useRef(new Map<number, HTMLAudioElement | null>());
   const remoteVideo = useRef(new Map<number, HTMLVideoElement | null>());
@@ -96,9 +95,14 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   const [remoteVideoOn, setRemoteVideoOn] = useState<Record<number, boolean>>({});
   const meIdRef = useRef(meId);
   const qualityRef = useRef<Quality>("balanced");
+  const mutedRef = useRef(false);
+  const cameraOnRef = useRef(false);
+  const registerCallRef = useRef<(presence: { muted: boolean; camera: boolean }) => Promise<void>>(async () => undefined);
   meIdRef.current = meId;
   qualityRef.current = quality;
   joinedRef.current = joined;
+  mutedRef.current = muted;
+  cameraOnRef.current = cameraOn;
   musicVolumeRef.current = musicVolume;
 
   useEffect(() => {
@@ -133,11 +137,9 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     if (pc) pc.close();
     pcs.current.delete(userId);
     makingOffer.current.delete(userId);
+    settling.current.delete(userId);
     deferNegotiate.current.delete(userId);
-    ignoreOffer.current.delete(userId);
-    outboundIce.current.delete(userId);
     inboundIce.current.delete(userId);
-    negotiateChain.current.delete(userId);
     signalChain.current.delete(userId);
     analysed.current.delete(userId);
     clearMusic(userId);
@@ -163,24 +165,14 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     return items;
   }
 
-  function addLocalTracks(pc: RTCPeerConnection, stream: MediaStream) {
-    const have = new Set(pc.getSenders().map((sender) => sender.track).filter((track) => track !== null));
-    for (const item of tracksToSend(stream)) {
-      if (have.has(item.track)) continue;
-      pc.addTrack(item.track, item.stream);
-      have.add(item.track);
-    }
-  }
-
-  // The offer only has m-lines for tracks the caller already added. Fill those
-  // slots in place; camera and music are offered after the answer, or the
-  // extra m-lines get the audio offer rejected.
+  // An answer can only fill m-lines the offer already has. Adding a camera
+  // track before that answer makes the browser reject an audio-only offer.
   async function fillOfferedSlots(pc: RTCPeerConnection, stream: MediaStream) {
     const used = new Set<RTCRtpTransceiver>();
     for (const item of tracksToSend(stream)) {
       const slot = pc.getTransceivers().find((transceiver) => {
-        if (used.has(transceiver) || transceiver.direction === "stopped" || transceiver.sender.track) return false;
-        return transceiver.receiver.track.kind === item.track.kind;
+        if (used.has(transceiver) || transceiver.sender.track) return false;
+        return transceiver.receiver.track?.kind === item.track.kind;
       });
       if (!slot) continue;
       used.add(slot);
@@ -188,57 +180,45 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     }
   }
 
-  function addUnsentTracks(pc: RTCPeerConnection, stream: MediaStream): boolean {
+  function addMissingTracks(pc: RTCPeerConnection, stream: MediaStream) {
     const have = new Set(pc.getSenders().map((sender) => sender.track).filter((track) => track !== null));
-    let added = false;
     for (const item of tracksToSend(stream)) {
       if (have.has(item.track)) continue;
       pc.addTrack(item.track, item.stream);
       have.add(item.track);
-      added = true;
     }
-    return added;
   }
 
-  async function sendLocalDescription(userId: number, pc: RTCPeerConnection) {
-    if (!pc.localDescription) return;
-    await sendSignal(userId, { description: pc.localDescription });
-    const queued = outboundIce.current.get(userId) ?? [];
-    outboundIce.current.delete(userId);
-    for (const candidate of queued) await sendSignal(userId, { candidate });
-  }
-
-  function negotiate(userId: number, pc: RTCPeerConnection) {
-    const prev = negotiateChain.current.get(userId) ?? Promise.resolve();
-    const next = prev
-      .catch(() => undefined)
-      .then(async () => {
-        if (deferNegotiate.current.has(userId)) return;
-        if (pc.connectionState === "closed" || pc.signalingState !== "stable") return;
-        makingOffer.current.add(userId);
-        let sent = false;
-        try {
-          if (!outboundIce.current.has(userId)) outboundIce.current.set(userId, []);
-          await pc.setLocalDescription();
-          await tuneSenders(qualityRef.current);
-          await sendLocalDescription(userId, pc);
-          sent = true;
-        } finally {
-          makingOffer.current.delete(userId);
-          if (!sent) outboundIce.current.delete(userId);
-        }
-      })
-      .catch((err: unknown) => {
-        console.error("Could not negotiate a call", err);
-      });
-    negotiateChain.current.set(userId, next);
+  async function negotiate(userId: number, pc: RTCPeerConnection) {
+    if (settling.current.has(userId) || pc.signalingState !== "stable" || pc.connectionState === "closed") {
+      if (pc.connectionState !== "closed") deferNegotiate.current.add(userId);
+      return;
+    }
+    deferNegotiate.current.delete(userId);
+    makingOffer.current.add(userId);
+    try {
+      await pc.setLocalDescription();
+      await tuneSenders(qualityRef.current);
+      if (pc.localDescription) await sendSignal(userId, { description: pc.localDescription });
+    } catch (err) {
+      console.error("Could not negotiate a call", err);
+    } finally {
+      makingOffer.current.delete(userId);
+    }
+    if (deferNegotiate.current.has(userId)) void negotiate(userId, pc);
   }
 
   async function flushInbound(userId: number, pc: RTCPeerConnection) {
     const queued = inboundIce.current.get(userId);
     inboundIce.current.delete(userId);
     if (!queued) return;
-    for (const candidate of queued) await pc.addIceCandidate(candidate);
+    for (const candidate of queued) {
+      try {
+        await pc.addIceCandidate(candidate);
+      } catch (err) {
+        console.error("Could not apply a call signal", err);
+      }
+    }
   }
 
   async function tuneSenders(level: Quality) {
@@ -298,20 +278,12 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     if (existing) return existing;
     const pc = new RTCPeerConnection({ iceServers: iceRef.current });
     pcs.current.set(userId, pc);
-    outboundIce.current.set(userId, []);
     pc.onnegotiationneeded = () => {
-      if (deferNegotiate.current.has(userId)) return;
-      negotiate(userId, pc);
+      void negotiate(userId, pc);
     };
     pc.onicecandidate = (ev) => {
       if (!ev.candidate) return;
-      const candidate = ev.candidate.toJSON();
-      const queued = outboundIce.current.get(userId);
-      if (queued) {
-        queued.push(candidate);
-        return;
-      }
-      void sendSignal(userId, { candidate }).catch((err: unknown) => console.error("Could not negotiate a call", err));
+      void sendSignal(userId, { candidate: ev.candidate.toJSON() }).catch((err: unknown) => console.error("Could not negotiate a call", err));
     };
     pc.ontrack = (ev) => {
       const provided = ev.streams[0];
@@ -329,7 +301,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
       const hasVideo = remote.getVideoTracks().some((track) => track.readyState === "live");
       if (hasVideo) setRemoteVideoOn((prev) => ({ ...prev, [userId]: true }));
     };
-    if (offer) addLocalTracks(pc, stream);
+    if (offer) addMissingTracks(pc, stream);
     return pc;
   }
 
@@ -384,56 +356,41 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     const fromUserId = signal.fromUserId;
     const pc = peerConnection(fromUserId, stream, false);
     const polite = meIdRef.current < fromUserId;
+    settling.current.add(fromUserId);
     try {
       if (signal.description) {
         const offer = signal.description.type === "offer";
         const collision = offer && (makingOffer.current.has(fromUserId) || pc.signalingState !== "stable");
-        if (collision && !polite) {
-          ignoreOffer.current.add(fromUserId);
-          inboundIce.current.delete(fromUserId);
-          return;
-        }
-        ignoreOffer.current.delete(fromUserId);
-        if (collision && pc.signalingState !== "stable") await pc.setLocalDescription({ type: "rollback" });
-        const answering = offer && !pc.getSenders().some((sender) => sender.track);
-        if (answering) deferNegotiate.current.add(fromUserId);
-        let renegotiate = false;
-        try {
+        if (!(collision && !polite)) {
+          if (collision) await pc.setLocalDescription({ type: "rollback" });
           await pc.setRemoteDescription(signal.description);
-          if (answering) await fillOfferedSlots(pc, stream);
           if (offer) {
-            if (!outboundIce.current.has(fromUserId)) outboundIce.current.set(fromUserId, []);
+            await fillOfferedSlots(pc, stream);
             await pc.setLocalDescription();
-            await sendLocalDescription(fromUserId, pc);
+            if (pc.localDescription) await sendSignal(fromUserId, { description: pc.localDescription });
+            addMissingTracks(pc, stream);
           }
           await flushInbound(fromUserId, pc);
-          if (answering) renegotiate = addUnsentTracks(pc, stream);
-        } finally {
-          deferNegotiate.current.delete(fromUserId);
         }
-        if (renegotiate) negotiate(fromUserId, pc);
       } else if (signal.candidate) {
-        if (ignoreOffer.current.has(fromUserId)) return;
         if (!pc.remoteDescription) {
           const queued = inboundIce.current.get(fromUserId) ?? [];
           queued.push(signal.candidate);
           inboundIce.current.set(fromUserId, queued);
-          return;
+        } else {
+          await pc.addIceCandidate(signal.candidate);
         }
-        await pc.addIceCandidate(signal.candidate);
       }
     } catch (err) {
       console.error("Could not apply a call signal", err);
+    } finally {
+      settling.current.delete(fromUserId);
+      if (deferNegotiate.current.has(fromUserId)) void negotiate(fromUserId, pc);
     }
   }
 
   useEffect(() => {
     const source = new EventSource(`/api/sessions/${sessionId}/events`);
-    const onJoin = (ev: Event) => {
-      const peer = readPeer(ev);
-      if (!peer || peer.userId === meIdRef.current) return;
-      setPeers((prev) => (prev.some((p) => p.userId === peer.userId) ? prev : [...prev, peer]));
-    };
     const onLeave = (ev: Event) => {
       const message = readJson(ev) as { userId?: number };
       if (message.userId == null) return;
@@ -456,6 +413,29 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
       const next = prev.catch(() => undefined).then(() => onSignal(signal));
       signalChain.current.set(signal.fromUserId, next);
     };
+    const onJoin = (ev: Event) => {
+      const peer = readPeer(ev);
+      if (!peer || peer.userId === meIdRef.current) return;
+      setPeers((prev) => (prev.some((p) => p.userId === peer.userId) ? prev.map((p) => (p.userId === peer.userId ? { ...p, ...peer } : p)) : [...prev, peer]));
+      const stream = localRef.current;
+      if (joinedRef.current && stream) openPeer(peer.userId, stream);
+    };
+    source.addEventListener("open", () => {
+      if (!joinedRef.current || !localRef.current) return;
+      void registerCallRef
+        .current({ muted: mutedRef.current, camera: cameraOnRef.current })
+        .then(() => {
+          const title = musicTitleRef.current;
+          if (!title) return;
+          return api(`/api/sessions/${sessionId}/call/state`, {
+            method: "PATCH",
+            body: JSON.stringify({ musicTitle: title }),
+          });
+        })
+        .catch((err: unknown) => {
+          console.error("Could not rejoin the call", err);
+        });
+    });
     source.addEventListener("call-join", onJoin);
     source.addEventListener("call-leave", onLeave);
     source.addEventListener("call-state", onState);
@@ -530,24 +510,55 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     await tuneSenders(qualityRef.current);
   }
 
+  async function registerCall(presence: { muted: boolean; camera: boolean }) {
+    const stream = localRef.current;
+    if (!stream) return;
+    const data = await api<{ peers: PeerInfo[]; iceServers: RTCIceServer[] }>(`/api/sessions/${sessionId}/call/join`, {
+      method: "POST",
+      body: JSON.stringify(presence),
+    });
+    iceRef.current = data.iceServers || [];
+    const others = (data.peers || []).filter((peer) => peer.userId !== meIdRef.current);
+    setPeers((prev) => {
+      const live = new Set(
+        [...pcs.current.entries()]
+          .filter(([, pc]) => pc.connectionState !== "closed" && pc.connectionState !== "failed")
+          .map(([id]) => id),
+      );
+      const byId = new Map<number, PeerInfo>();
+      for (const peer of prev) {
+        if (live.has(peer.userId)) byId.set(peer.userId, peer);
+      }
+      for (const peer of others) byId.set(peer.userId, { ...byId.get(peer.userId), ...peer });
+      return [...byId.values()];
+    });
+    for (const peer of others) openPeer(peer.userId, stream);
+  }
+
+  function openPeer(userId: number, stream: MediaStream) {
+    const existing = pcs.current.get(userId);
+    if (existing && existing.connectionState !== "closed" && existing.connectionState !== "failed") return;
+    if (existing) closePeer(userId);
+    peerConnection(userId, stream);
+  }
+
+  registerCallRef.current = registerCall;
+
   async function join() {
     setError("");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint(), video: false });
       localRef.current = stream;
-      const data = await api<{ peers: PeerInfo[]; iceServers: RTCIceServer[] }>(`/api/sessions/${sessionId}/call/join`, {
-        method: "POST",
-        body: JSON.stringify({ muted: false, camera: false }),
-      });
-      iceRef.current = data.iceServers || [];
-      const others = (data.peers || []).filter((p) => p.userId !== meId);
-      setPeers(others);
-      for (const peer of others) peerConnection(peer.userId, stream);
+      joinedRef.current = true;
+      await registerCall({ muted: false, camera: false });
       setJoined(true);
       setMuted(false);
       setCameraOn(false);
       void listDevices();
     } catch (err) {
+      joinedRef.current = false;
+      for (const track of localRef.current?.getTracks() ?? []) track.stop();
+      localRef.current = null;
       setError(err instanceof ApiError ? err.message : "Could not join the call.");
     }
   }
@@ -600,6 +611,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   }
 
   async function leave() {
+    joinedRef.current = false;
     music.stop({ silent: true });
     releaseCamera();
     for (const id of [...pcs.current.keys()]) closePeer(id);
@@ -770,7 +782,6 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   });
 
   const withVideo = peers.filter((peer) => peer.camera || remoteVideoOn[peer.userId]);
-  const voiceOnly = peers.filter((peer) => !withVideo.some((item) => item.userId === peer.userId));
   const showStrip = cameraOn || withVideo.length > 0;
   const musicTitles = peers.flatMap((peer) => (peer.musicTitle ? [peer.musicTitle] : []));
   const hearingMusic = musicTitles.length > 0 || Object.values(musicOn).some(Boolean);
@@ -799,6 +810,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   };
 
   onMusicTitle.current = (title) => {
+    musicTitleRef.current = title;
     if (!joinedRef.current) return;
     void api(`/api/sessions/${sessionId}/call/state`, {
       method: "PATCH",
@@ -1058,7 +1070,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
                   className="absolute h-px w-px"
                 />
               ))}
-              {voiceOnly.map((peer) => (
+              {peers.map((peer) => (
                 <span
                   key={peer.userId}
                   className="rounded-md border border-[var(--hairline)] px-2 py-1 text-sm"
