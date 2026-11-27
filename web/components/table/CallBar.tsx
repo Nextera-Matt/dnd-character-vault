@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api } from "@/lib/api";
+import { MUSIC_CREDIT, MUSIC_TRACKS, type MusicGroup } from "@/components/table/musicCatalog";
 import { useLocalMusic } from "@/components/table/useLocalMusic";
 
 type PeerInfo = {
@@ -55,6 +56,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
   const [cams, setCams] = useState<MediaDeviceInfo[]>([]);
   const [musicVolume, setMusicVolume] = useState(0.7);
+  const [musicChoice, setMusicChoice] = useState("");
   const [musicOn, setMusicOn] = useState<Record<number, boolean>>({});
   const onMusicActive = useRef<(active: boolean) => void>(() => undefined);
   const onMusicTitle = useRef<(title: string | null) => void>(() => undefined);
@@ -62,6 +64,9 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     onActive: (active) => onMusicActive.current(active),
     onTitle: (title) => onMusicTitle.current(title),
   });
+  useEffect(() => {
+    if (music.count === 0) setMusicChoice("");
+  }, [music.count]);
   const iceRef = useRef<RTCIceServer[]>([]);
   const localRef = useRef<MediaStream | null>(null);
   const pcs = useRef(new Map<number, RTCPeerConnection>());
@@ -604,9 +609,21 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   }
 
   function playFiles(list: File[]) {
+    setMusicChoice("");
     setError("");
     void music.load(list).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : "Could not play that file.");
+    });
+  }
+
+  function playHosted(id: string) {
+    const track = MUSIC_TRACKS.find((item) => item.id === id);
+    if (!track) return;
+    setMusicChoice(id);
+    setError("");
+    void music.loadTrack(track.title, track.src).catch((err: unknown) => {
+      setMusicChoice("");
+      setError(err instanceof Error ? err.message : "Could not play that track.");
     });
   }
 
@@ -683,9 +700,29 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
               {isGm ? (
                 <details className="relative">
                   <summary className="btn">{music.title && !music.paused ? "Music on" : "Music"}</summary>
-                  <div className="menu-panel w-72">
+                  <div className="menu-panel w-80">
                     <label className="block px-1 text-sm">
-                      Files on this device
+                      Track
+                      <select
+                        className="theme-switch mt-1 w-full"
+                        value={musicChoice}
+                        aria-label="Music track"
+                        onChange={(event) => playHosted(event.target.value)}
+                      >
+                        <option value="">Choose a track</option>
+                        {(["Scenes", "Orchestra"] as MusicGroup[]).map((group) => (
+                          <optgroup key={group} label={group}>
+                            {MUSIC_TRACKS.filter((track) => track.group === group).map((track) => (
+                              <option key={track.id} value={track.id}>
+                                {track.title}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block px-1 text-sm">
+                      Or files on this device
                       <input
                         className="mt-1 block w-full text-sm"
                         type="file"
@@ -714,7 +751,14 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
                           <button type="button" className="btn" onClick={() => runMusic(() => music.next())}>
                             Next
                           </button>
-                          <button type="button" className="btn" onClick={() => music.stop()}>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => {
+                              setMusicChoice("");
+                              music.stop();
+                            }}
+                          >
                             Stop
                           </button>
                         </div>
@@ -732,8 +776,9 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
                         </label>
                       </>
                     ) : (
-                      <p className="px-1 text-sm text-[var(--ink-dim)]">The list repeats until you stop it. Players in the call hear it.</p>
+                      <p className="px-1 text-sm text-[var(--ink-dim)]">Pick a track or add files. Players in the call hear it.</p>
                     )}
+                    <p className="px-1 text-sm text-[var(--ink-dim)]">{MUSIC_CREDIT}</p>
                     <p className="px-1 text-sm text-[var(--ink-dim)]">Your volume is only for you. Headphones keep it out of the microphone.</p>
                   </div>
                 </details>

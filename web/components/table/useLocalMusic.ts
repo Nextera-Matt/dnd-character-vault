@@ -19,6 +19,12 @@ type Graph = {
   url: string | null;
 };
 
+type Item = {
+  title: string;
+  file: File | null;
+  url: string | null;
+};
+
 export type LocalMusic = {
   title: string;
   paused: boolean;
@@ -26,6 +32,7 @@ export type LocalMusic = {
   localVolume: number;
   setLocalVolume: (value: number) => void;
   load: (files: File[]) => Promise<void>;
+  loadTrack: (title: string, url: string) => Promise<void>;
   toggle: () => Promise<void>;
   next: () => Promise<void>;
   previous: () => Promise<void>;
@@ -48,13 +55,20 @@ function trackTitle(name: string): string {
   return (base || "Music").slice(0, TITLE_MAX);
 }
 
+function hostedMusicUrl(path: string): string {
+  if (!/^\/music\/(?:scenes|orchestra)\/[a-z0-9-]+\.(?:ogg|mp3)$/.test(path)) {
+    throw new Error("Could not play that track.");
+  }
+  return path;
+}
+
 // Plays local files for the GM and exposes one full-level stream for the call.
 // Local volume is a separate gain, so turning it down does not quiet the players.
 export function useLocalMusic(handlers: Handlers): LocalMusic {
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
   const graph = useRef<Graph | null>(null);
-  const files = useRef<File[]>([]);
+  const items = useRef<Item[]>([]);
   const index = useRef(0);
   const generation = useRef(0);
   const active = useRef(false);
@@ -124,8 +138,8 @@ export function useLocalMusic(handlers: Handlers): LocalMusic {
 
   function dispose(silent: boolean): boolean {
     const wasActive = active.current;
-    const hadGraph = graph.current !== null || files.current.length > 0;
-    files.current = [];
+    const hadGraph = graph.current !== null || items.current.length > 0;
+    items.current = [];
     index.current = 0;
     if (wasActive) {
       active.current = false;
@@ -140,12 +154,25 @@ export function useLocalMusic(handlers: Handlers): LocalMusic {
     return wasActive;
   }
 
+  function useSource(current: Graph, item: Item) {
+    if (current.url) URL.revokeObjectURL(current.url);
+    current.url = null;
+    if (item.file) {
+      const url = URL.createObjectURL(item.file);
+      current.url = url;
+      current.audio.src = url;
+      return;
+    }
+    if (!item.url) throw new Error("Could not play that track.");
+    current.audio.src = item.url;
+  }
+
   async function playAt(nextIndex: number): Promise<void> {
-    const list = files.current;
+    const list = items.current;
     if (list.length === 0) return;
     const wrapped = ((nextIndex % list.length) + list.length) % list.length;
-    const file = list[wrapped];
-    if (!file) return;
+    const item = list[wrapped];
+    if (!item) return;
     const token = generation.current + 1;
     generation.current = token;
     const created = graph.current === null;
@@ -154,12 +181,9 @@ export function useLocalMusic(handlers: Handlers): LocalMusic {
       current = ensureGraph();
       await current.context.resume();
       if (token !== generation.current) return;
-      if (current.url) URL.revokeObjectURL(current.url);
-      const url = URL.createObjectURL(file);
-      current.url = url;
       current.audio.loop = list.length === 1;
       ignoreEnded.current = true;
-      current.audio.src = url;
+      useSource(current, item);
       await current.audio.play();
       ignoreEnded.current = false;
     } catch (err) {
@@ -169,21 +193,19 @@ export function useLocalMusic(handlers: Handlers): LocalMusic {
     }
     if (token !== generation.current) return;
     index.current = wrapped;
-    const name = trackTitle(file.name);
-    setTitle(name);
+    setTitle(item.title);
     setPaused(false);
     if (!active.current) {
       active.current = true;
       handlersRef.current.onActive(true);
     }
-    handlersRef.current.onTitle(name);
+    handlersRef.current.onTitle(item.title);
   }
 
-  async function load(picked: File[]): Promise<void> {
-    const playable = picked.filter(isAudioFile).slice(0, MAX_FILES);
-    if (playable.length === 0) throw new Error("Choose an audio file.");
-    files.current = playable;
-    setCount(playable.length);
+  async function start(list: Item[]): Promise<void> {
+    if (list.length === 0) throw new Error("Choose an audio file.");
+    items.current = list;
+    setCount(list.length);
     try {
       await playAt(0);
     } catch (err) {
@@ -192,15 +214,25 @@ export function useLocalMusic(handlers: Handlers): LocalMusic {
     }
   }
 
+  async function load(picked: File[]): Promise<void> {
+    const playable = picked.filter(isAudioFile).slice(0, MAX_FILES);
+    await start(playable.map((file) => ({ title: trackTitle(file.name), file, url: null })));
+  }
+
+  async function loadTrack(title: string, url: string): Promise<void> {
+    const safe = hostedMusicUrl(url);
+    await start([{ title: trackTitle(title), file: null, url: safe }]);
+  }
+
   async function toggle(): Promise<void> {
     const current = graph.current;
-    const file = files.current[index.current];
-    if (!current || !file) return;
+    const item = items.current[index.current];
+    if (!current || !item) return;
     if (current.audio.paused) {
       await current.context.resume();
       await current.audio.play();
       setPaused(false);
-      handlersRef.current.onTitle(trackTitle(file.name));
+      handlersRef.current.onTitle(item.title);
       return;
     }
     current.audio.pause();
@@ -225,6 +257,7 @@ export function useLocalMusic(handlers: Handlers): LocalMusic {
     localVolume,
     setLocalVolume,
     load,
+    loadTrack,
     toggle,
     next: () => playAt(index.current + 1),
     previous: () => playAt(index.current - 1),
