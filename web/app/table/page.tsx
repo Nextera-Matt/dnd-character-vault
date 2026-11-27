@@ -725,18 +725,8 @@ function TableInner() {
       return;
     }
     const point = worldFromClient(event.clientX, event.clientY);
-    const hit = tokenAt(point);
-    if (hit && !isAdmin && hit.ownerUserId !== me?.id) {
-      setError("Drop the image on your own token.");
-      return;
-    }
-    if (!hit && !isAdmin) {
-      setError("Drop the image on your own token.");
-      return;
-    }
-    void withTokenUpload(async () => {
-      let tokenId = hit?.id ?? null;
-      if (tokenId == null) {
+    if (isAdmin) {
+      void withTokenUpload(async () => {
         const created = await api<{ token: Record<string, unknown> }>(`/api/sessions/${sessionId}/tokens`, {
           method: "POST",
           body: JSON.stringify({
@@ -750,10 +740,16 @@ function TableInner() {
         });
         const token = rememberToken(created.token);
         setSelected(token.id);
-        tokenId = token.id;
-      }
-      await uploadTokenImage(tokenId, file);
-    });
+        await uploadTokenImage(token.id, file);
+      });
+      return;
+    }
+    const hit = tokenAt(point);
+    if (!hit || hit.ownerUserId !== me?.id) {
+      setError("Drop the image on your own token.");
+      return;
+    }
+    void withTokenUpload(() => uploadTokenImage(hit.id, file));
   }
 
   async function partyHp(character: SessionCharacter, sign: 1 | -1) {
@@ -1105,7 +1101,7 @@ function TableInner() {
           {imageDrop && scene ? (
             <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center border-2 border-dashed border-[var(--gold-dim)] bg-[color-mix(in_srgb,var(--bg)_55%,transparent)]">
               <p className="surface px-4 py-2 text-sm">
-                {isAdmin ? "Drop to place an NPC, or drop on a token to set its image." : "Drop on your token to set its image."}
+                {isAdmin ? "Drop to place an NPC." : "Drop on your token to set its image."}
               </p>
             </div>
           ) : null}
@@ -1206,7 +1202,7 @@ function TableInner() {
                   }}
                 />
               </label>
-              <p className="text-sm text-[var(--ink-dim)]">Or drop an image on the map. Dropping it on a token replaces that picture.</p>
+              <p className="text-sm text-[var(--ink-dim)]">Or drop an image on the map to place an NPC, including on top of another token.</p>
               <label className="text-sm text-[var(--ink-dim)]">
                 Squares
                 <input
