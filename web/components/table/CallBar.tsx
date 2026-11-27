@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api } from "@/lib/api";
+import { readCameraBackground, startCameraBackground, stopCameraBackground, type CameraBackground } from "@/components/table/cameraBackground";
 import { MUSIC_CREDIT, MUSIC_TRACKS, type MusicGroup } from "@/components/table/musicCatalog";
 import { useLocalMusic } from "@/components/table/useLocalMusic";
 
@@ -33,6 +34,7 @@ const QUALITY_KEY = "dnd-call-quality";
 const AUDIO_KEY = "dnd-call-audio";
 const VIDEO_KEY = "dnd-call-video";
 const MIRROR_KEY = "dnd-call-mirror";
+const CAMERA_BG_KEY = "dnd-call-camera-bg";
 const MUSIC_VOLUME_KEY = "dnd-call-music";
 const MUSIC_BITRATE = 128_000;
 
@@ -53,6 +55,9 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   const [audioId, setAudioId] = useState("");
   const [videoId, setVideoId] = useState("");
   const [mirror, setMirror] = useState(true);
+  const [cameraBg, setCameraBg] = useState<CameraBackground>("room");
+  const cameraBgRef = useRef<CameraBackground>("room");
+  const rawVideoRef = useRef<MediaStreamTrack | null>(null);
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
   const [cams, setCams] = useState<MediaDeviceInfo[]>([]);
   const [musicVolume, setMusicVolume] = useState(0.7);
@@ -98,6 +103,9 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     setAudioId(localStorage.getItem(AUDIO_KEY) || "");
     setVideoId(localStorage.getItem(VIDEO_KEY) || "");
     setMirror(localStorage.getItem(MIRROR_KEY) !== "0");
+    const storedBg = readCameraBackground(localStorage.getItem(CAMERA_BG_KEY));
+    cameraBgRef.current = storedBg;
+    setCameraBg(storedBg);
     const storedMusic = localStorage.getItem(MUSIC_VOLUME_KEY);
     if (storedMusic !== null) {
       const value = Number(storedMusic);
@@ -372,14 +380,15 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     };
   }
 
-  async function replaceKind(kind: "audio" | "video", track: MediaStreamTrack) {
+  async function replaceKind(kind: "audio" | "video", track: MediaStreamTrack, options?: { keep?: MediaStreamTrack | null }) {
     const stream = localRef.current;
     if (!stream) return;
     for (const old of stream.getTracks().filter((item) => item.kind === kind)) {
       stream.removeTrack(old);
-      old.stop();
+      if (old !== options?.keep) old.stop();
     }
     stream.addTrack(track);
+    if (kind === "video") showLocal();
     for (const pc of pcs.current.values()) {
       const sender = pc.getSenders().find((item) => item.track?.kind === kind && item.track.contentHint !== "music" && item.track.id !== musicTrackId.current);
       if (sender) await sender.replaceTrack(track);
@@ -410,8 +419,56 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     }
   }
 
+  function showLocal() {
+    const preview = localPreview.current;
+    if (!preview || !localRef.current) return;
+    preview.srcObject = localRef.current;
+    void preview.play().catch(() => undefined);
+  }
+
+  function releaseCamera() {
+    stopCameraBackground();
+    rawVideoRef.current?.stop();
+    rawVideoRef.current = null;
+  }
+
+  async function publishCamera(raw: MediaStreamTrack) {
+    rawVideoRef.current = raw;
+    const mode = cameraBgRef.current;
+    if (mode === "room") {
+      stopCameraBackground();
+      const current = localRef.current?.getVideoTracks()[0];
+      if (current?.id !== raw.id) await replaceKind("video", raw, { keep: raw });
+      return;
+    }
+    try {
+      const sent = await startCameraBackground(raw, mode, (error) => {
+        cameraBgRef.current = "room";
+        setCameraBg("room");
+        localStorage.setItem(CAMERA_BG_KEY, "room");
+        setError(error.message);
+        if (rawVideoRef.current === raw && raw.readyState === "live") {
+          void replaceKind("video", raw, { keep: raw }).catch((err: unknown) => console.error("Could not restore the camera", err));
+        }
+      });
+      if (cameraBgRef.current === "room" || rawVideoRef.current !== raw) {
+        sent.stop();
+        if (rawVideoRef.current === raw && raw.readyState === "live") await replaceKind("video", raw, { keep: raw });
+        return;
+      }
+      const current = localRef.current?.getVideoTracks()[0];
+      if (current?.id === sent.track.id) return;
+      await replaceKind("video", sent.track, { keep: raw });
+    } catch (err) {
+      stopCameraBackground();
+      if (raw.readyState === "live") await replaceKind("video", raw, { keep: raw });
+      throw err;
+    }
+  }
+
   async function leave() {
     music.stop({ silent: true });
+    releaseCamera();
     for (const id of [...pcs.current.keys()]) closePeer(id);
     for (const track of localRef.current?.getTracks() ?? []) track.stop();
     localRef.current = null;
@@ -445,6 +502,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     }
     try {
       if (cameraOn) {
+        releaseCamera();
         for (const track of localRef.current.getVideoTracks()) {
           track.stop();
           localRef.current.removeTrack(track);
@@ -463,13 +521,14 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
       const video = await navigator.mediaDevices.getUserMedia({ video: videoConstraint(), audio: false });
       const track = video.getVideoTracks()[0];
       if (!track) return;
-      await replaceKind("video", track);
+      await publishCamera(track);
       setCameraOn(true);
       await api(`/api/sessions/${sessionId}/call/state`, {
         method: "PATCH",
         body: JSON.stringify({ muted, camera: true }),
       });
     } catch (err) {
+      if (!cameraOn) releaseCamera();
       setError(err instanceof ApiError ? err.message : "Could not use the camera.");
     }
   }
@@ -478,7 +537,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
     setQuality(next);
     qualityRef.current = next;
     localStorage.setItem(QUALITY_KEY, next);
-    const track = localRef.current?.getVideoTracks()[0];
+    const track = rawVideoRef.current ?? localRef.current?.getVideoTracks()[0];
     if (track) {
       const preset = PRESETS[next];
       try {
@@ -526,9 +585,25 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
       });
       const track = stream.getVideoTracks()[0];
       if (!track) return;
-      await replaceKind("video", track);
+      const previous = rawVideoRef.current;
+      await publishCamera(track);
+      if (previous && previous !== track) previous.stop();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not switch camera.");
+    }
+  }
+
+  async function chooseBackground(next: CameraBackground) {
+    setCameraBg(next);
+    cameraBgRef.current = next;
+    localStorage.setItem(CAMERA_BG_KEY, next);
+    const raw = rawVideoRef.current;
+    if (!cameraOn || !raw || raw.readyState !== "live") return;
+    setError("");
+    try {
+      await publishCamera(raw);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not hide the background.");
     }
   }
 
@@ -682,6 +757,20 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
                   ))}
                 </select>
               </label>
+              <label className="block px-1 text-sm">
+                Background
+                <select
+                  className="theme-switch mt-1 w-full"
+                  value={cameraBg}
+                  aria-label="Camera background"
+                  onChange={(event) => void chooseBackground(readCameraBackground(event.target.value))}
+                >
+                  <option value="room">Room</option>
+                  <option value="blur">Blurred</option>
+                  <option value="hide">Hidden</option>
+                </select>
+              </label>
+              <p className="px-1 text-sm text-[var(--ink-dim)]">Hidden and blurred are what the table sees.</p>
               <label className="flex items-center gap-2 px-1 py-1 text-sm">
                 <input
                   type="checkbox"
