@@ -27,8 +27,8 @@ export function ConditionPicker({
   const exhaustion = active.find((entry) => entry.name === "Exhaustion");
 
   return (
-    <div className="mx-auto mt-3 max-w-[1120px] text-left">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="mx-auto mt-3 w-fit max-w-full text-center">
+      <div className="flex flex-wrap items-center justify-center gap-2">
         <span className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]">
           Conditions
         </span>
@@ -79,7 +79,7 @@ export function ConditionPicker({
         ) : null}
       </div>
       {open && !disabled ? (
-        <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Conditions">
+        <div className="mt-2 flex flex-wrap justify-center gap-2" role="group" aria-label="Conditions">
           {CONDITION_NAMES.map((name) => (
             <button
               key={name}

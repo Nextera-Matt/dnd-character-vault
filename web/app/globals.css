@@ -611,49 +611,101 @@ summary.btn::-webkit-details-marker {
   }
 }
 
-.sheet-spread,
-.sheet-play {
+.sheet-switches {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+/* Five combat numbers, only as wide as the cells. The scroll box shrinks to that strip and does not stretch to the sheet. */
+.combat-strip-scroll {
+  width: fit-content;
+  max-width: 100%;
+  margin: 1rem auto 0;
+  overflow-x: auto;
+}
+
+.combat-strip {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1.5rem;
+  grid-template-columns: repeat(5, max-content);
+  width: max-content;
+  border: 1px solid var(--hairline);
+  background: var(--bg-raised);
+}
+
+.combat-cell {
+  min-width: 4.75rem;
+  padding: 0.75rem 0.85rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.combat-strip > .combat-cell + .combat-cell {
+  border-left: 1px solid var(--hairline);
+}
+
+/* Abilities sit above skills on a narrow screen, and as a rail beside two skill columns when there is room. */
+.vitals-board {
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+}
+
+.ability-rail {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6.75rem, 1fr));
+  gap: 0.65rem;
+}
+
+.vitals-main {
+  min-width: 0;
+}
+
+.skill-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 1.5rem;
   align-items: start;
 }
 
-.sheet-play .book-page {
-  animation: none;
-  transform: none;
+.skill-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  min-width: 0;
+  padding: 0.35rem 0;
+  border-bottom: 1px dotted var(--hairline);
 }
 
-@media (min-width: 1024px) {
-  .sheet-spread {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    column-gap: 2.5rem;
-    row-gap: 2rem;
-    grid-template-areas:
-      "vitals combat"
-      "vitals spells"
-      "gear journal";
-  }
+.skill-name {
+  flex: 1 1 9rem;
+  min-width: min(100%, 9rem);
+}
 
-  .sheet-spread > #vitals { grid-area: vitals; }
-  .sheet-spread > #attacks { grid-area: combat; }
-  .sheet-spread > #spells { grid-area: spells; }
-  .sheet-spread > #gear { grid-area: gear; }
-  .sheet-spread > #story { grid-area: journal; }
+.skill-name > .relative {
+  width: 100%;
+  min-width: 0;
+  flex: none;
+}
 
-  .sheet-play {
-    grid-template-columns: 11rem minmax(0, 1.35fr) minmax(0, 1fr);
-    column-gap: 1.25rem;
+@media (min-width: 768px) {
+  .vitals-board {
+    display: grid;
+    grid-template-columns: 9rem minmax(0, 1fr);
+    column-gap: 1.75rem;
     row-gap: 1.5rem;
-    grid-template-areas:
-      "vitals combat casts"
-      "gear gear gear";
+    align-items: start;
   }
 
-  .sheet-play > #vitals { grid-area: vitals; }
-  .sheet-play > #attacks { grid-area: combat; }
-  .sheet-play > #spells { grid-area: casts; }
-  .sheet-play > #gear { grid-area: gear; }
+  .ability-rail {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .die-face {

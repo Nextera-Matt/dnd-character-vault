@@ -31,12 +31,27 @@ import {
   normalizeSpellCard,
   ordinal,
   resolveCast,
-  spellHasCombatRoll,
   storedCharacterLevel,
   parseModifier,
   skillIsAuto,
 } from "@/lib/sheet";
 import type { Attack, CharacterData, CharacterPayload, SessionCharacter, SessionSummary, SpellCard } from "@/lib/types";
+
+const SHEET_PANELS = ["vitals", "attacks", "spells", "gear", "story"] as const;
+type SheetPanel = (typeof SHEET_PANELS)[number];
+
+const PANEL_LABELS: { id: SheetPanel; label: string }[] = [
+  { id: "vitals", label: "I. Vitals" },
+  { id: "attacks", label: "II. Combat" },
+  { id: "spells", label: "III. Spells" },
+  { id: "gear", label: "IV. Gear" },
+  { id: "story", label: "V. Journal" },
+];
+
+function readSheetPanel(hash: string): SheetPanel | null {
+  const id = hash.replace(/^#/, "");
+  return (SHEET_PANELS as readonly string[]).includes(id) ? (id as SheetPanel) : null;
+}
 
 function loadedSheet(data: CharacterData): CharacterData {
   return {
@@ -60,7 +75,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [moveTo, setMoveTo] = useState("");
   const [mode, setMode] = useState<"chronicle" | "table">("chronicle");
-  const [page, setPage] = useState("vitals");
+  const [page, setPage] = useState<SheetPanel>("vitals");
   const [levelGuide, setLevelGuide] = useState<{ from: number; to: number } | null>(null);
   const [levelJumpNote, setLevelJumpNote] = useState("");
   const dice = useRef<DiceHandle | null>(null);
@@ -182,9 +197,19 @@ export default function CharacterSheet({ charId }: { charId: string }) {
     };
   }, [charId, router]);
 
-  useEffect(() => {
-    const fromHash = window.location.hash.replace("#", "");
-    if (["vitals", "attacks", "spells", "gear", "story"].includes(fromHash)) setPage(fromHash);
+  useLayoutEffect(() => {
+    const fromHash = readSheetPanel(window.location.hash);
+    if (fromHash) setPage(fromHash);
+    function onHash() {
+      const next = readSheetPanel(window.location.hash);
+      if (next) setPage(next);
+    }
+    window.addEventListener("hashchange", onHash);
+    window.addEventListener("popstate", onHash);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("popstate", onHash);
+    };
   }, []);
 
   useEffect(() => {
@@ -259,22 +284,20 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   if (!state || !payload) return <p className="text-center text-[var(--ink-dim)] py-20">Loading…</p>;
 
   const isOwner = payload.isOwner;
-  const table = mode === "table";
   const headerSummary = choiceSummary(readChoices(state.choices));
   const sheet = state;
   const slots = Array.isArray(sheet.slots) ? sheet.slots : normalizeSlots(sheet.slots);
-  const spellNames = new Set(
-    [...(state.cantrips || []), ...(state.prepared || [])]
-      .map((spell) => (spell?.name || "").trim().toLowerCase())
-      .filter((name) => name.length > 0),
-  );
-  const tableSpells = [
-    ...(state.cantrips || []).map((spell, index) => ({ spell, index, source: "cantrips" as const })),
-    ...(state.prepared || []).map((spell, index) => ({ spell, index, source: "prepared" as const })),
-  ].filter((row) => spellHasCombatRoll(row.spell));
-  const tableWeapons = (state.attacks || [])
-    .map((attack, index) => ({ attack, index }))
-    .filter((row) => row.attack && !spellNames.has((row.attack.name || "").trim().toLowerCase()));
+
+  function showPanel(next: SheetPanel) {
+    setPage(next);
+    if (window.location.hash === `#${next}`) return;
+    history.pushState(null, "", `#${next}`);
+  }
+
+  function showMode(next: "chronicle" | "table") {
+    setMode(next);
+    showPanel(next === "table" ? "attacks" : "vitals");
+  }
 
   function castPrepared(i: number) {
     const current = sheet.prepared[i];
@@ -403,7 +426,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         <button
           type="button"
           className={`btn ${mode === "table" ? "btn-primary" : ""}`}
-          onClick={() => setMode(mode === "table" ? "chronicle" : "table")}
+          onClick={() => showMode(mode === "table" ? "chronicle" : "table")}
         >
           {mode === "table" ? "Chronicle" : "At the table"}
         </button>
@@ -462,7 +485,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         </div>
       ) : null}
 
-      <header className={`text-center pt-14 pb-8 px-6 relative ${mode === "table" ? "pt-8 pb-4" : ""}`}>
+      <header className="text-center pt-10 pb-6 px-6 relative">
         <div className="overflow-hidden">
         <h1 className="font-[family-name:var(--font-cinzel)] text-[clamp(2rem,6vw,3rem)] text-[var(--gold)]">
           <CaretEditable
@@ -474,7 +497,6 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             onValue={(next) => patch((d) => { d.charName = next; })}
           />
         </h1>
-        {mode === "chronicle" ? (
         <CaretEditable
           as="div"
           className="mt-2 italic text-[var(--ink-dim)] text-[1.1rem] outline-none"
@@ -484,7 +506,6 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           value={state.subtitle}
           onValue={(next) => patch((d) => { d.subtitle = next; })}
         />
-        ) : null}
         </div>
         {headerSummary.length ? (
           <p className="sheet-header-summary text-[var(--ink-dim)]">{headerSummary.join(" · ")}</p>
@@ -528,45 +549,28 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             onClose={() => setLevelGuide(null)}
           />
         ) : null}
-        <div className={`mx-auto mt-4 max-w-[1120px] border border-[var(--hairline)] bg-[var(--bg-raised)] ${table ? "grid grid-cols-5" : "flex flex-wrap justify-center"}`}>
-          <Vital label="AC" disabled={!isOwner} value={state.vitals.ac} onChange={(n) => patch((d) => { d.vitals.ac = n; })} table={table} />
-          <div className={`text-center border-r border-[var(--hairline)] flex flex-col justify-center ${table ? "min-h-[7.5rem] px-2 py-3" : "flex-1 min-w-[90px] py-4"}`}>
-            <div className={`font-[family-name:var(--font-mono)] flex items-center justify-center ${table ? "text-4xl" : "text-[1.6rem]"}`}>
-              <CaretInput className={`${table ? "w-[3.2ch]" : "w-10"} text-center ghost-input`} type="text" inputMode="numeric" disabled={!isOwner} aria-label="Current HP" value={state.vitals.hpCur} onValue={(raw) => patch((d) => { d.vitals.hpCur = Number(raw) || 0; })} />
+        <div className="combat-strip-scroll">
+        <div className="combat-strip">
+          <Vital label="AC" disabled={!isOwner} value={state.vitals.ac} onChange={(n) => patch((d) => { d.vitals.ac = n; })} />
+          <div className="combat-cell">
+            <div className="font-[family-name:var(--font-mono)] flex items-center justify-center text-[1.6rem]">
+              <CaretInput className="w-10 text-center ghost-input" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Current HP" value={state.vitals.hpCur} onValue={(raw) => patch((d) => { d.vitals.hpCur = Number(raw) || 0; })} />
               <span className="text-[var(--ink-dim)]">/</span>
-              <CaretInput className={`${table ? "w-[3.2ch]" : "w-10"} text-center ghost-input`} type="text" inputMode="numeric" disabled={!isOwner} aria-label="Max HP" value={state.vitals.hpMax} onValue={(raw) => patch((d) => { d.vitals.hpMax = Number(raw) || 0; })} />
+              <CaretInput className="w-10 text-center ghost-input" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Max HP" value={state.vitals.hpMax} onValue={(raw) => patch((d) => { d.vitals.hpMax = Number(raw) || 0; })} />
             </div>
             <div className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]">HP</div>
           </div>
-          <Vital label="Speed" disabled={!isOwner} value={state.vitals.speed} onChange={(n) => patch((d) => { d.vitals.speed = n; })} table={table} />
-          <div className={`text-center border-r border-[var(--hairline)] flex flex-col justify-center ${table ? "min-h-[7.5rem] px-2 py-3" : "flex-1 min-w-[90px] py-4"}`}>
+          <Vital label="Speed" disabled={!isOwner} value={state.vitals.speed} onChange={(n) => patch((d) => { d.vitals.speed = n; })} />
+          <div className="combat-cell">
             <CaretInput
-              className={`font-[family-name:var(--font-mono)] text-center ghost-input w-full ${table ? "text-3xl" : "text-[1.6rem]"}`}
+              className="font-[family-name:var(--font-mono)] text-center ghost-input w-14 text-[1.6rem]"
               disabled={!isOwner || initIsAuto(state.vitals)}
               aria-label="Initiative"
               value={initIsAuto(state.vitals) ? derivedInit(state.abilities) : state.vitals.init}
               onValue={(raw) => patch((d) => { d.vitals.init = raw; })}
             />
-            <div className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)] flex items-center justify-center gap-2">
-              Init
-              {isOwner && table ? (
-                <label className="font-[family-name:var(--font-garamond)] text-[0.62rem] tracking-normal normal-case text-[var(--ink-dim)]">
-                  <input
-                    type="checkbox"
-                    className="mr-1"
-                    checked={initIsAuto(state.vitals)}
-                    onChange={(e) =>
-                      patch((d) => {
-                        d.vitals.initOverride = !e.target.checked;
-                        if (e.target.checked) d.vitals.init = derivedInit(d.abilities);
-                      })
-                    }
-                  />
-                  Auto
-                </label>
-              ) : null}
-            </div>
-            {isOwner && !table ? (
+            <div className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]">Init</div>
+            {isOwner ? (
               <label className="block text-[0.62rem] text-[var(--ink-dim)] mt-1">
                 <input
                   type="checkbox"
@@ -583,7 +587,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               </label>
             ) : null}
           </div>
-          <Vital last label="Prof" disabled={!isOwner} value={state.vitals.prof} onChange={(n) => patch((d) => { d.vitals.prof = n; })} table={table} />
+          <Vital label="Prof" disabled={!isOwner} value={state.vitals.prof} onChange={(n) => patch((d) => { d.vitals.prof = n; })} />
+        </div>
         </div>
         <ConditionPicker
           value={state.vitals.conditions || ""}
@@ -595,45 +600,34 @@ export default function CharacterSheet({ charId }: { charId: string }) {
       </header>
 
       <main className="mx-auto max-w-[1120px] px-6 pb-24">
-        {mode === "chronicle" ? (
-          <div className="flex flex-wrap justify-center gap-2 mb-4">
-            {[
-              ["vitals", "I. Vitals"],
-              ["attacks", "II. Combat"],
-              ["spells", "III. Spells"],
-              ["gear", "IV. Gear"],
-              ["story", "V. Journal"],
-            ].map(([id, label]) => (
-              <a
-                key={id}
-                href={`#${id}`}
-                className={`btn ${page === id ? "btn-primary" : ""}`}
-                onClick={() => {
-                  setPage(id);
-                  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                }}
-              >
-                {label}
-              </a>
-            ))}
-          </div>
-        ) : null}
-        <div className={table ? "sheet-play" : "book-stage sheet-spread"}>
+        <nav className="sheet-switches" aria-label="Sheet panels">
+          {PANEL_LABELS.map(({ id, label }) => (
+            <a
+              key={id}
+              href={`#${id}`}
+              className={`btn ${page === id ? "btn-primary" : ""}`}
+              aria-current={page === id ? "true" : undefined}
+              onClick={(event) => {
+                event.preventDefault();
+                showPanel(id);
+              }}
+            >
+              {label}
+            </a>
+          ))}
+        </nav>
+        <div className="book-stage">
+        {page === "vitals" ? (
         <section id="vitals" className="book-page py-4">
-          {table ? (
-            <h2 className="mb-3 font-[family-name:var(--font-cinzel)] text-sm text-[var(--gold)]">Abilities</h2>
-          ) : (
-            <>
-              <Eyebrow>I. Vitals & Traits</Eyebrow>
-              <h2 className="mb-6 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Body & Bearing</h2>
-            </>
-          )}
-          <div className={table ? "grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-1" : "mb-8 grid grid-cols-[repeat(auto-fit,minmax(90px,1fr))] gap-3"}>
+          <Eyebrow>I. Vitals & Traits</Eyebrow>
+          <h2 className="mb-6 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Body & Bearing</h2>
+          <div className="vitals-board">
+          <div className="ability-rail">
             {state.abilities.map((a, i) => {
               const m = mod(a.score);
               const saveVal = m + (a.save ? Number(state.vitals.prof) : 0);
               return (
-                <div key={a.key} className={`surface text-center flex flex-col ${table ? "p-3" : "p-4"}`}>
+                <div key={a.key} className="surface text-center flex flex-col p-3">
                   <div className="font-[family-name:var(--font-cinzel)] text-xs tracking-[0.1em] text-[var(--gold-dim)]">{a.key}</div>
                   <CaretInput
                     className="font-[family-name:var(--font-mono)] text-[1.5rem] text-center ghost-input w-full"
@@ -675,22 +669,23 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               );
             })}
           </div>
-          {table ? null : (
-          <>
-          <div className="grid gap-8 md:grid-cols-2">
-            <div>
+          <div className="vitals-main">
               <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mb-2">Skills</h3>
+              <div className="skill-columns">
               {state.skills.map((sk, i) => {
                 const auto = skillIsAuto(sk);
                 const shown = shownSkillModifier(state.abilities, state.vitals.prof, sk);
                 return (
-                <div key={i} className="flex flex-nowrap items-center gap-2 min-w-0 py-1 border-b border-dotted border-[var(--hairline)]">
+                <div key={i} className="skill-row">
+                  <div className="skill-name">
                   <AutocompleteInput
                     value={sk.name}
                     options={SKILL_LIST}
-                    className="ghost-input w-full min-w-0"
+                    className="ghost-input w-full"
+                    ariaLabel={sk.name ? `${sk.name} skill` : "Skill name"}
                     onChange={(v) => patch((d) => { d.skills[i].name = v; })}
                   />
+                  </div>
                   <label className="text-[0.62rem] text-[var(--ink-dim)] whitespace-nowrap">
                     <input
                       type="checkbox"
@@ -734,14 +729,13 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                 </div>
                 );
               })}
+              </div>
               {isOwner ? (
                 <button type="button" className="btn w-full mt-2 border-dashed" onClick={() => patch((d) => { d.skills.push({ name: "New Skill", val: "+0", proficient: false, override: false }); })}>
                   + Add skill
                 </button>
               ) : null}
-            </div>
-            <div>
-              <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mb-2">Languages</h3>
+              <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mt-8 mb-2">Languages</h3>
               {state.languages.map((lang, i) => (
                 <div key={i} className="flex items-center gap-2 py-1 border-b border-dotted border-[var(--hairline)]">
                   <AutocompleteInput
@@ -761,8 +755,6 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                   + Add language
                 </button>
               ) : null}
-            </div>
-          </div>
           <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mt-8 mb-3">Traits & Features</h3>
           {state.traits.map((t, i) => (
             <div key={i} className="mb-4 pl-4 border-l-2 border-[var(--veil)] relative">
@@ -794,13 +786,15 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               + Add trait
             </button>
           ) : null}
-          </>
-          )}
+          </div>
+          </div>
         </section>
+        ) : null}
 
+        {page === "attacks" ? (
         <section id="attacks" className="book-page py-4">
-          <h2 className={`font-[family-name:var(--font-cinzel)] text-[var(--gold)] ${table ? "mb-3 text-xl" : "mb-6 text-[1.6rem]"}`}>Attacks</h2>
-          {(table ? tableWeapons : (state.attacks || []).map((attack, index) => ({ attack, index }))).map(({ attack, index }) => (
+          <h2 className="mb-6 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Attacks</h2>
+          {(state.attacks || []).map((attack, index) => ({ attack, index })).map(({ attack, index }) => (
             <AttackRow
               key={index}
               attack={{
@@ -825,9 +819,11 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             </button>
           ) : null}
         </section>
+        ) : null}
 
+        {page === "spells" ? (
         <section id="spells" className="book-page py-4">
-          <h2 className={`font-[family-name:var(--font-cinzel)] text-[var(--gold)] ${table ? "mb-3 text-xl" : "mb-6 text-[1.6rem]"}`}>{table ? "Cast" : "Spells & Slots"}</h2>
+          <h2 className="mb-6 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Spells & Slots</h2>
           {slots.map((tier, tierIdx) => (
             <div key={tier.level} className="flex flex-wrap items-center gap-2 mb-2 font-[family-name:var(--font-cinzel)] text-xs uppercase tracking-[0.08em] text-[var(--gold-dim)]">
               <span>{ordinal(tier.level)} Level</span>
@@ -879,24 +875,6 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               + Add spell level tier
             </button>
           ) : null}
-          {table
-            ? tableSpells.map((row) => {
-                const level = Math.max(0, Math.floor(Number(row.spell?.level) || 0));
-                const freeLeft = Math.max(0, Math.floor(Number(row.spell?.free) || 0)) - Math.max(0, Math.floor(Number(row.spell?.freeUsed) || 0));
-                return (
-                  <SpellCombatRow
-                    key={`${row.source}-${row.index}`}
-                    spell={row.spell}
-                    castLabel={row.source === "prepared" && level > 0 ? (freeLeft > 0 ? "Free" : "Cast") : undefined}
-                    onCast={row.source === "prepared" && level > 0 ? () => castPrepared(row.index) : undefined}
-                    onHit={() => dice.current?.rollD20(parseModifier(row.spell?.bonus || "+0"), (row.spell?.name || "Spell") + " — to hit")}
-                    onDmg={() => dice.current?.rollDamage(row.spell?.damage || "0", (row.spell?.name || "Spell") + " — damage")}
-                  />
-                );
-              })
-            : null}
-          {table ? null : (
-          <>
           <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mt-6 mb-3">Cantrips</h3>
           <SpellGrid
             items={state.cantrips}
@@ -953,10 +931,10 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               + Add spell
             </button>
           ) : null}
-          </>
-          )}
         </section>
+        ) : null}
 
+        {page === "gear" ? (
         <section id="gear" className="book-page py-4">
           <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">What I Carry</h2>
           <GearBag
@@ -983,8 +961,9 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             <CaretInput className="w-16 text-right ghost-input" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Gold" value={state.vitals.gold} onValue={(raw) => patch((d) => { d.vitals.gold = Number(raw) || 0; })} />
           </div>
         </section>
+        ) : null}
 
-        {table ? null : (
+        {page === "story" ? (
         <section id="story" className="book-page py-4">
           <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">Notes from the Journal</h2>
           <div className="grid md:grid-cols-2 gap-x-8 gap-y-4 mb-8">
@@ -1014,7 +993,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             onValue={(next) => patch((d) => { d.backstoryHTML = next; })}
           />
         </section>
-        )}
+        ) : null}
         </div>
       </main>
       <footer className="text-center py-10 text-[var(--hairline)] font-[family-name:var(--font-mono)] text-xs tracking-[0.08em]">
@@ -1039,20 +1018,16 @@ function Vital({
   value,
   onChange,
   disabled,
-  last,
-  table,
 }: {
   label: string;
   value: number;
   onChange: (n: number) => void;
   disabled: boolean;
-  last?: boolean;
-  table?: boolean;
 }) {
   return (
-    <div className={`text-center flex flex-col justify-center ${table ? "min-h-[7.5rem] px-2 py-3" : "flex-1 min-w-[90px] py-4"} ${last ? "" : "border-r border-[var(--hairline)]"}`}>
+    <div className="combat-cell">
       <CaretInput
-        className={`font-[family-name:var(--font-mono)] text-center ghost-input w-full ${table ? "text-3xl" : "text-[1.6rem]"}`}
+        className="font-[family-name:var(--font-mono)] text-center ghost-input w-14 text-[1.6rem]"
         type="text"
         inputMode="numeric"
         disabled={disabled}
@@ -1061,42 +1036,6 @@ function Vital({
         onValue={(raw) => onChange(Number(raw) || 0)}
       />
       <div className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]">{label}</div>
-    </div>
-  );
-}
-
-function SpellCombatRow({
-  spell,
-  castLabel,
-  onCast,
-  onHit,
-  onDmg,
-}: {
-  spell: SpellCard;
-  castLabel?: string;
-  onCast?: () => void;
-  onHit: () => void;
-  onDmg: () => void;
-}) {
-  return (
-    <div className="surface p-4 mb-3">
-      <div className="font-[family-name:var(--font-cinzel)]">{spell?.name || "Spell"}</div>
-      <div className="flex flex-wrap items-center gap-2 mt-2">
-        <span className="w-12 text-center font-[family-name:var(--font-mono)]">{spell?.bonus || "—"}</span>
-        <span className="w-20 text-center font-[family-name:var(--font-mono)]">{spell?.damage || "—"}</span>
-        <span className="flex-1 min-w-[7rem] text-sm text-[var(--ink-dim)]">{spell?.info || ""}</span>
-        <button type="button" className="btn btn-compact" onClick={onHit}>
-          Hit
-        </button>
-        <button type="button" className="btn btn-compact" onClick={onDmg}>
-          Dmg
-        </button>
-        {castLabel && onCast ? (
-          <button type="button" className="btn btn-compact" onClick={onCast}>
-            {castLabel}
-          </button>
-        ) : null}
-      </div>
     </div>
   );
 }
