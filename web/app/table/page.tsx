@@ -4,9 +4,17 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { TopBar } from "@/components/TopBar";
 import { CallBar } from "@/components/table/CallBar";
+import { InitiativePanel } from "@/components/table/InitiativePanel";
+import { NpcPanel } from "@/components/table/NpcPanel";
+import { RollTarget } from "@/components/table/RollTarget";
 import { TableLog } from "@/components/table/TableLog";
+import { TokenActions } from "@/components/table/TokenActions";
+import { useTableCombat } from "@/components/table/useTableCombat";
 import { ApiError, api } from "@/lib/api";
 import { sendCombatEdit, type CombatResult } from "@/lib/combat";
+import { deriveCombat } from "@/lib/derive";
+import type { NpcRecord } from "@/lib/monsters";
+import { tokenHealth, visionFromDarkvision, type TokenHealth } from "@/lib/table-combat";
 import {
   asScene,
   asToken,
@@ -25,7 +33,7 @@ import {
   type ToolId,
   type WallRecord,
 } from "@/lib/table-types";
-import type { MeUser, SessionCharacter } from "@/lib/types";
+import type { CharacterPayload, MeUser, SessionCharacter, SessionRoll } from "@/lib/types";
 import { visibilityPolygon, type Point } from "@/lib/vision";
 
 const TOOLS: Array<{ id: ToolId; label: string; gm?: boolean }> = [
@@ -95,6 +103,8 @@ function TableInner() {
   const [selected, setSelected] = useState<number | null>(null);
   const [status, setStatus] = useState("");
   const [gridDraft, setGridDraft] = useState("");
+  const [appliedRolls, setAppliedRolls] = useState<Set<number>>(() => new Set());
+  const { npcs, encounter } = useTableCombat(sessionId, isAdmin, setError);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
   const camera = useRef<Camera>({ x: 40, y: 40, scale: 1 });
@@ -112,6 +122,11 @@ function TableInner() {
   const sceneRef = useRef<SceneRecord | null>(null);
   const tokensRef = useRef<TokenRecord[]>([]);
   const wallsRef = useRef<WallRecord[]>([]);
+  const partyRef = useRef<SessionCharacter[]>([]);
+  partyRef.current = party;
+  const turnTokenId = encounter?.entries.find((entry) => entry.id === encounter.activeEntryId)?.tokenId ?? null;
+  const turnRef = useRef<number | null>(null);
+  turnRef.current = turnTokenId;
   adminRef.current = isAdmin;
   sceneRef.current = scene;
   tokensRef.current = tokens;
@@ -300,7 +315,9 @@ function TableInner() {
         ctx.lineWidth = (wall.door ? 3 : 2) / cam.scale;
         ctx.stroke();
       }
-      for (const token of tokensRef.current) drawToken(ctx, token, cell, images.current, token.id === selected);
+      for (const token of tokensRef.current) {
+        drawToken(ctx, token, cell, images.current, token.id === selected, token.id === turnRef.current, tokenHealth(token, partyRef.current));
+      }
       if (draft.current.length) strokePoints(ctx, draft.current, "#d4654f", 2 / cam.scale);
       if (measure.current && measure.current.length === 2) {
         strokePoints(ctx, measure.current, "#8faf72", 2 / cam.scale);
@@ -527,12 +544,27 @@ function TableInner() {
     }
   }
 
-  async function addToken(character?: SessionCharacter) {
-    if (!sessionId || !scene) return;
+  function viewCenter(): Point {
     const cam = camera.current;
     const canvas = canvasRef.current;
-    const x = ((canvas?.width ?? 800) / 2 - cam.x) / cam.scale;
-    const y = ((canvas?.height ?? 600) / 2 - cam.y) / cam.scale;
+    return [((canvas?.width ?? 800) / 2 - cam.x) / cam.scale, ((canvas?.height ?? 600) / 2 - cam.y) / cam.scale];
+  }
+
+  // A character's token sees as far as the sheet's darkvision.
+  async function sheetVision(character: SessionCharacter): Promise<Partial<TokenRecord>> {
+    try {
+      const payload = await api<CharacterPayload>(`/api/characters/${character.id}`);
+      return visionFromDarkvision(deriveCombat(payload.data).darkvision);
+    } catch (err) {
+      console.error("Could not read darkvision for a new token", { characterId: character.id, err });
+      return {};
+    }
+  }
+
+  async function addToken(character?: SessionCharacter) {
+    if (!sessionId || !scene) return;
+    const [x, y] = viewCenter();
+    const vision = character ? await sheetVision(character) : {};
     await api(`/api/sessions/${sessionId}/tokens`, {
       method: "POST",
       body: JSON.stringify({
@@ -543,8 +575,48 @@ function TableInner() {
         y,
         size: 1,
         color: "#d4a054",
+        ...vision,
       }),
     });
+  }
+
+  async function placeNpc(npc: NpcRecord) {
+    if (!sessionId || !scene) return;
+    const [x, y] = viewCenter();
+    const count = tokensRef.current.filter((token) => token.npcId === npc.id).length;
+    try {
+      await api(`/api/sessions/${sessionId}/tokens`, {
+        method: "POST",
+        body: JSON.stringify({ sceneId: scene.id, npcId: npc.id, name: count ? `${npc.name} ${count + 1}` : npc.name, x, y, size: 1, color: "#b5523b" }),
+      });
+      setError("");
+    } catch (err) {
+      console.error("Could not place an NPC", { npcId: npc.id, err });
+      setError(err instanceof ApiError ? err.message : "Could not place that NPC.");
+    }
+  }
+
+  async function applyDamage(roll: SessionRoll, target: TokenRecord) {
+    if (!sessionId || appliedRolls.has(roll.id)) return;
+    setAppliedRolls((prev) => new Set(prev).add(roll.id));
+    try {
+      const character = target.characterId == null ? null : partyRef.current.find((item) => item.id === target.characterId);
+      if (character) {
+        const saved: CombatResult = await sendCombatEdit(sessionId, character, { hpChange: -roll.total });
+        setParty((prev) => prev.map((item) => (item.id === character.id ? { ...item, ...saved } : item)));
+      } else {
+        await api(`/api/sessions/${sessionId}/tokens/${target.id}`, { method: "PATCH", body: JSON.stringify({ hpChange: -roll.total }) });
+      }
+      setError("");
+    } catch (err) {
+      console.error("Could not apply damage", { rollId: roll.id, tokenId: target.id, err });
+      setAppliedRolls((prev) => {
+        const next = new Set(prev);
+        next.delete(roll.id);
+        return next;
+      });
+      setError(err instanceof ApiError ? err.message : "Could not apply that damage.");
+    }
   }
 
   async function saveToken(patch: Partial<TokenRecord>) {
@@ -829,7 +901,30 @@ function TableInner() {
                   </select>
                 </label>
               ) : null}
+              {isAdmin ? (
+                <label className="mt-2 block">
+                  Layer
+                  <select
+                    className="theme-switch mt-1 w-full"
+                    value={chosen.layer}
+                    onChange={(event) => {
+                      void saveToken({ layer: event.target.value as TokenRecord["layer"] }).catch((err: unknown) =>
+                        setError(err instanceof ApiError ? err.message : "Could not change the layer."),
+                      );
+                    }}
+                  >
+                    <option value="player">Visible to players</option>
+                    <option value="gm">Hidden (GM only)</option>
+                  </select>
+                </label>
+              ) : null}
+              {sessionId ? (
+                <TokenActions sessionId={sessionId} token={chosen} tokens={tokens} party={party} npcs={npcs} isGm={isAdmin} onError={setError} />
+              ) : null}
             </div>
+          ) : null}
+          {sessionId && me && scene ? (
+            <InitiativePanel sessionId={sessionId} isGm={isAdmin} meId={me.id} encounter={encounter} tokens={tokens} npcs={npcs} onError={setError} />
           ) : null}
           <div>
             <div className="mb-2 flex items-center justify-between gap-2">
@@ -878,6 +973,9 @@ function TableInner() {
               </div>
             ))}
           </div>
+          {isAdmin && sessionId ? (
+            <NpcPanel sessionId={sessionId} npcs={npcs} canPlace={!!scene} onPlace={(npc) => void placeNpc(npc)} onError={setError} />
+          ) : null}
           <div>
             <div className="mb-2 flex items-center justify-between">
               <h2 className="font-medium">Handouts</h2>
@@ -896,7 +994,23 @@ function TableInner() {
             ))}
           </div>
           </div>
-          {sessionId ? <TableLog sessionId={sessionId} isGm={isAdmin} /> : null}
+          {sessionId ? (
+            <TableLog
+              sessionId={sessionId}
+              isGm={isAdmin}
+              renderTarget={(roll) => (
+                <RollTarget
+                  roll={roll}
+                  tokens={tokens}
+                  party={party}
+                  npcs={npcs}
+                  isGm={isAdmin}
+                  applied={appliedRolls.has(roll.id)}
+                  onApply={(roll, target) => void applyDamage(roll, target)}
+                />
+              )}
+            />
+          ) : null}
         </aside>
       </div>
     </div>
@@ -994,8 +1108,18 @@ function drawToken(
   grid: number,
   cache: Map<string, HTMLImageElement>,
   active: boolean,
+  hasTurn: boolean,
+  health: TokenHealth,
 ) {
   const radius = (token.size * grid) / 2;
+  const unit = 1 / (ctx.getTransform().a || 1);
+  if (hasTurn) {
+    ctx.beginPath();
+    ctx.arc(token.x, token.y, radius + 5 * unit, 0, Math.PI * 2);
+    ctx.strokeStyle = "#d4a054";
+    ctx.lineWidth = 3 * unit;
+    ctx.stroke();
+  }
   ctx.beginPath();
   ctx.arc(token.x, token.y, radius, 0, Math.PI * 2);
   ctx.fillStyle = token.color;
@@ -1019,6 +1143,28 @@ function drawToken(
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   if (!token.imageUrl) ctx.fillText(token.name.slice(0, 2), token.x, token.y);
+  drawHealth(ctx, token, radius, unit, health);
+}
+
+// HP bar under the token and condition initials above it.
+function drawHealth(ctx: CanvasRenderingContext2D, token: TokenRecord, radius: number, unit: number, health: TokenHealth) {
+  if (health.fraction !== null) {
+    const width = radius * 2;
+    const height = Math.max(4 * unit, radius / 6);
+    const left = token.x - radius;
+    const top = token.y + radius + 2 * unit;
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.fillRect(left, top, width, height);
+    ctx.fillStyle = health.fraction > 0.5 ? "#8faf72" : health.fraction > 0 ? "#d4654f" : "#555";
+    ctx.fillRect(left, top, width * health.fraction, height);
+  }
+  if (health.conditions.length) {
+    ctx.fillStyle = "#f4f0e8";
+    ctx.font = `${Math.max(10 * unit, radius / 3)}px sans-serif`;
+    ctx.textBaseline = "bottom";
+    const initials = health.conditions.slice(0, 3).map((name) => name.slice(0, 3)).join(" ");
+    ctx.fillText(initials + (health.conditions.length > 3 ? " …" : ""), token.x, token.y - radius - 2 * unit);
+  }
 }
 
 export default function TablePage() {

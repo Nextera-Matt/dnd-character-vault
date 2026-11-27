@@ -172,7 +172,7 @@ function mergeCharacterData(incoming, existing) {
   return { ok: true, data: sanitizeCharacterData(data) };
 }
 
-const COMBAT_FIELDS = ['hpChange', 'hpCur', 'tempHp', 'conditions', 'slotsUsed', 'usesUsed'];
+const COMBAT_FIELDS = ['hpChange', 'hpCur', 'tempHp', 'conditions', 'slotsUsed', 'usesUsed', 'spellFreeUsed'];
 const MAX_USE_KEYS = 20;
 
 function wholeNumber(value, min, max) {
@@ -271,7 +271,29 @@ function applyCombatEdit(stored, body) {
     }
     vitals.resourcesUsed = used;
   }
+  if (hasOwnField(edit, 'spellFreeUsed')) {
+    const wanted = plainRecord(edit.spellFreeUsed);
+    if (!wanted) return { ok: false, error: 'spellFreeUsed must map a spell name to the free uses spent.' };
+    const prepared = Array.isArray(data.prepared) ? data.prepared : [];
+    for (const [rawName, value] of Object.entries(wanted)) {
+      const card = prepared.find((spell) => spell && spell.name === rawName && asNumber(spell.free, 0) > 0);
+      if (!card) return { ok: false, error: `This sheet has no free uses of ${plainText(rawName, 60)}.` };
+      const used = wholeNumber(value, 0, asNumber(card.free, 0));
+      if (used === null) return { ok: false, error: `Free uses of ${card.name} must be from 0 to ${card.free}.` };
+      card.freeUsed = used;
+      changes.push(`${card.name} free use ${used}/${card.free} spent`);
+    }
+  }
   return { ok: true, data, changes };
+}
+
+// Free uses per prepared spell, for live updates to an open sheet.
+function spellFreeUses(data) {
+  const out = {};
+  for (const spell of (data && Array.isArray(data.prepared) ? data.prepared : [])) {
+    if (spell && spell.name && asNumber(spell.free, 0) > 0) out[spell.name] = asNumber(spell.freeUsed, 0);
+  }
+  return out;
 }
 
 function hasOwnField(obj, key) {
@@ -293,6 +315,7 @@ function parseStoredCharacter(raw, id) {
 module.exports = {
   mergeCharacterData,
   applyCombatEdit,
+  spellFreeUses,
   sanitizeCharacterData,
   parseStoredCharacter,
   plainText,

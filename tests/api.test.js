@@ -12,6 +12,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { prepareAppDir } = require('./server-harness');
 
 const PORT = 3999;
 const BASE = `http://localhost:${PORT}`;
@@ -36,29 +37,7 @@ function waitForServer(url, timeoutMs = 5000) {
 
 test.before(async () => {
   testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-app-test-'));
-  const projectRoot = path.join(__dirname, '..');
-
-  // Copy the real app files we need into an isolated test directory
-  for (const f of ['server.js', 'table-routes.js', 'default-template.js', 'character-data.js', 'session-live.js', 'public']) {
-    fs.cpSync(path.join(projectRoot, f), path.join(testDir, f), { recursive: true });
-  }
-
-  // Swap in the node:sqlite-based test db (same schema as real db.js)
-  const dbTestSrc = fs.readFileSync(path.join(__dirname, 'db-test.js'), 'utf8');
-  const dbAdapter = dbTestSrc.replace(
-    'module.exports = { createTestDb };',
-    "module.exports = createTestDb(require('path').join(__dirname, 'test-data.sqlite'));"
-  );
-  fs.writeFileSync(path.join(testDir, 'db.js'), dbAdapter);
-
-  // Reuse a shared, pre-installed node_modules (pure-JS deps only — avoids
-  // reinstalling on every test run and sidesteps native-module compile
-  // issues in constrained/offline environments).
-  const cachedModules = path.join(__dirname, 'node_modules_cache', 'node_modules');
-  if (!fs.existsSync(cachedModules)) {
-    throw new Error('Test dependencies not installed — run: cd tests/node_modules_cache && npm install');
-  }
-  fs.symlinkSync(cachedModules, path.join(testDir, 'node_modules'), 'junction');
+  prepareAppDir(testDir);
 
   const envFile = `PORT=${PORT}\nSIGNUP_CODE=test-signup-code\nSESSION_SECRET=test-secret-key-for-integration-tests\nMAX_CHARACTERS_PER_SESSION=3\nSITE_ADMIN_NAME=SiteAdminUser\n`;
   fs.writeFileSync(path.join(testDir, '.env'), envFile);

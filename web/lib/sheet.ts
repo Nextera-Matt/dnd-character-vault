@@ -116,6 +116,17 @@ export function resolveCast(
   return { level, freeUsed, slots: nextSlots, marked: spent ? spent.level : null };
 }
 
+/** Applies free uses spent elsewhere (a token, a GM) to the matching prepared spells. */
+export function mergeSpellFreeUses<T extends { name?: string; free?: number; freeUsed?: number }>(
+  prepared: T[],
+  freeUsed: Record<string, number> | undefined,
+): T[] {
+  if (!freeUsed) return prepared;
+  return prepared.map((spell) =>
+    spell.name && (spell.free || 0) > 0 && typeof freeUsed[spell.name] === "number" ? { ...spell, freeUsed: freeUsed[spell.name] } : spell,
+  );
+}
+
 export function normalizeSlots(
   slots: { level: number; total: number; used: number }[] | { total?: number; used?: number } | undefined,
 ): { level: number; total: number; used: number }[] {

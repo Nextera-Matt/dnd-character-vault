@@ -49,6 +49,27 @@ export type TokenRecord = {
   lightBright: number;
   lightDim: number;
   imageUrl: string | null;
+  /** Conditions on a token that has no sheet behind it. */
+  conditions: string;
+  /** What anyone may know of an NPC token's health. Null when the token tracks no HP. */
+  hpState: HpState | null;
+  /** GM only: the stat block this token was placed from, and its own HP. */
+  npcId: number | null;
+  hpCur: number | null;
+  hpMax: number | null;
+};
+
+export type HpState = "unhurt" | "hurt" | "bloodied" | "down";
+
+export type EncounterEntry = { id: number; tokenId: number; initiative: number };
+
+export type EncounterRecord = {
+  id: number;
+  round: number;
+  /** Null for players while a token they cannot see has the turn. */
+  activeEntryId: number | null;
+  /** Highest initiative first. */
+  entries: EncounterEntry[];
 };
 
 export type WallRecord = {
@@ -165,8 +186,15 @@ export function asScene(raw: Record<string, unknown>): SceneRecord {
   };
 }
 
+const HP_STATES: HpState[] = ["unhurt", "hurt", "bloodied", "down"];
+
+function nullableNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 export function asToken(raw: Record<string, unknown>): TokenRecord {
   const vision = raw.vision === "normal" || raw.vision === "darkvision" ? raw.vision : "none";
+  const hpState = HP_STATES.find((state) => state === raw.hpState) ?? null;
   return {
     id: Number(raw.id),
     sceneId: Number(raw.sceneId),
@@ -183,5 +211,10 @@ export function asToken(raw: Record<string, unknown>): TokenRecord {
     lightBright: Number(raw.lightBright ?? 0),
     lightDim: Number(raw.lightDim ?? 0),
     imageUrl: mediaUrl(typeof raw.imageUrl === "string" ? raw.imageUrl : typeof raw.imagePath === "string" ? raw.imagePath : null),
+    conditions: typeof raw.conditions === "string" ? raw.conditions : "",
+    hpState,
+    npcId: nullableNumber(raw.npcId),
+    hpCur: nullableNumber(raw.hpCur),
+    hpMax: nullableNumber(raw.hpMax),
   };
 }

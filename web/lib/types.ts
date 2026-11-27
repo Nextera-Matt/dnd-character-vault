@@ -144,7 +144,11 @@ export type SessionCharacter = {
   /** Sent on live character events only, not in the roster list. */
   slots?: CharacterData["slots"];
   resourcesUsed?: Record<string, number>;
+  /** Free uses spent per prepared spell name, on live character events only. */
+  spellFreeUsed?: Record<string, number>;
 };
+
+export type RollKind = "check" | "attack" | "damage";
 
 export type SessionRoll = {
   id: number;
@@ -157,6 +161,9 @@ export type SessionRoll = {
   total: number;
   /** Only GMs ever receive a roll while this is true. */
   hidden?: boolean;
+  kind?: RollKind;
+  /** The token an attack or damage roll was aimed at. Null for players when they cannot see it. */
+  targetTokenId?: number | null;
   createdAt: string;
 };
 

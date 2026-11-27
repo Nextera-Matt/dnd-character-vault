@@ -36,6 +36,14 @@ jobs:
             node-path: tests/node_modules_cache/node_modules
           - name: Migrations
             file: tests/migrations.test.js
+          - name: Table combat
+            file: tests/table-combat.test.js
+          - name: Table combat (client)
+            file: tests/table-combat.test.mjs
+            node-path: tests/node_modules_cache/node_modules
+          - name: NPC stat blocks
+            file: tests/npc-data.test.js
+            node-path: tests/node_modules_cache/node_modules
 
     steps:
       - uses: actions/checkout@v4
@@ -117,7 +125,7 @@ jobs:
           set -euo pipefail
           export RSYNC_RSH="sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes"
           sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "rm -rf /opt/dnd-app/.release && mkdir -p /opt/dnd-app/.release/scripts"
-          rsync -avz server.js db.js migrations.js table-routes.js session-live.js character-data.js default-template.js root@137.74.118.118:/opt/dnd-app/.release/
+          rsync -avz server.js db.js migrations.js table-routes.js npc-routes.js encounter-routes.js npc-data.js session-live.js character-data.js default-template.js root@137.74.118.118:/opt/dnd-app/.release/
           rsync -avz scripts/backup.js root@137.74.118.118:/opt/dnd-app/.release/scripts/
           sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "bash -s" < scripts/deploy-server.sh
 

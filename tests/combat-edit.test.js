@@ -1,7 +1,7 @@
 // The combat-state rules a GM or owner applies from the session or table.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { applyCombatEdit } = require('../character-data');
+const { applyCombatEdit, spellFreeUses } = require('../character-data');
 
 function sheet(vitals = {}, slots = [{ level: 1, total: 4, used: 1 }]) {
   return { charName: 'Vessa', vitals: { ac: 14, hpCur: 20, hpMax: 31, conditions: '', ...vitals }, slots };
@@ -53,6 +53,16 @@ test('feature uses merge into what was already spent', () => {
   const result = applyCombatEdit(sheet({ resourcesUsed: { Rage: 1 } }), { usesUsed: { 'Second Wind': 1 } });
   assert.deepEqual(result.data.vitals.resourcesUsed, { Rage: 1, 'Second Wind': 1 });
   assert.equal(applyCombatEdit(sheet(), { usesUsed: { Rage: 100 } }).ok, false);
+});
+
+test('free spell uses are spent by name and stay within the free count', () => {
+  const stored = { ...sheet(), prepared: [{ name: 'Shield', level: 1, free: 1, freeUsed: 0 }, { name: 'Sleep', level: 1 }] };
+  const result = applyCombatEdit(stored, { spellFreeUsed: { Shield: 1 } });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.prepared[0].freeUsed, 1);
+  assert.deepEqual(spellFreeUses(result.data), { Shield: 1 });
+  assert.equal(applyCombatEdit(stored, { spellFreeUsed: { Shield: 2 } }).ok, false);
+  assert.equal(applyCombatEdit(stored, { spellFreeUsed: { Sleep: 1 } }).ok, false);
 });
 
 test('the stored sheet is not changed in place', () => {

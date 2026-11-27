@@ -140,6 +140,7 @@ function createTestDb(path = ':memory:') {
       PRIMARY KEY (handout_id, user_id)
     );
   `);
+  require('../migrations').migrate(raw);
   return {
     prepare(sql) {
       const stmt = raw.prepare(sql);

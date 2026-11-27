@@ -37,6 +37,7 @@ import {
   shownSkillModifier,
   fmtMod,
   initIsAuto,
+  mergeSpellFreeUses,
   mod,
   normalizeSlots,
   normalizeSpellCard,
@@ -272,7 +273,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         (current.vitals.conditions || "") === (character.conditions || "") &&
         (!character.slots || JSON.stringify(current.slots) === JSON.stringify(character.slots)) &&
         (!character.resourcesUsed ||
-          JSON.stringify(current.vitals.resourcesUsed || {}) === JSON.stringify(character.resourcesUsed));
+          JSON.stringify(current.vitals.resourcesUsed || {}) === JSON.stringify(character.resourcesUsed)) &&
+        JSON.stringify(mergeSpellFreeUses(current.prepared, character.spellFreeUsed)) === JSON.stringify(current.prepared);
       if (ownerRef.current && sameVitals) {
         updatedAtRef.current = character.updatedAt;
         return;
@@ -284,6 +286,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               ...prev,
               charName: ownerRef.current ? prev.charName : character.name,
               slots: character.slots ?? prev.slots,
+              prepared: mergeSpellFreeUses(prev.prepared, character.spellFreeUsed),
               vitals: {
                 ...prev.vitals,
                 ac: character.ac,

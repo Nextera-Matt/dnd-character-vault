@@ -8,9 +8,11 @@ const rateLimit = require('express-rate-limit');
 const path = require('path');
 const db = require('./db');
 const defaultTemplate = require('./default-template');
-const { mergeCharacterData, applyCombatEdit, parseStoredCharacter, plainText, CONDITIONS_MAX } = require('./character-data');
+const { mergeCharacterData, applyCombatEdit, spellFreeUses, parseStoredCharacter, plainText, CONDITIONS_MAX } = require('./character-data');
 const { subscribe, publish, disconnect } = require('./session-live');
 const { registerTableRoutes } = require('./table-routes');
+const { registerNpcRoutes } = require('./npc-routes');
+const { registerEncounterRoutes } = require('./encounter-routes');
 
 const app = express();
 // Behind nginx in production — without this, express-rate-limit (and req.ip
@@ -130,6 +132,7 @@ function publishCharacter(characterId) {
       // An open sheet merges these so its next save keeps a GM's combat edit.
       slots: data ? data.slots : [],
       resourcesUsed: data && data.vitals.resourcesUsed ? data.vitals.resourcesUsed : {},
+      spellFreeUsed: spellFreeUses(data),
     },
   });
 }
@@ -780,20 +783,40 @@ app.patch('/api/sessions/:id/characters/:characterId/combat', requireAuth, (req,
     const hp = `${vitals.hpCur}/${vitals.hpMax}${vitals.tempHp ? ` +${vitals.tempHp} temp` : ''}`;
     postSessionMessage(sessionId, req.user.id, plainText(`GM: ${merged.data.charName} ${edit.changes.join(', ')}. HP ${hp}`, 500));
   }
-  res.json({ ok: true, updatedAt: updated.updated_at, ...vitals, slots: merged.data.slots, resourcesUsed: merged.data.vitals.resourcesUsed || {} });
+  res.json({ ok: true, updatedAt: updated.updated_at, ...vitals, slots: merged.data.slots, resourcesUsed: merged.data.vitals.resourcesUsed || {}, spellFreeUsed: spellFreeUses(merged.data) });
 });
 
 const ROLL_SELECT = `
   SELECT r.id, r.user_id AS userId, u.display_name AS displayName,
     r.character_id AS characterId, c.name AS characterName,
-    r.label, r.detail, r.total, r.hidden, r.created_at AS createdAt
+    r.label, r.detail, r.total, r.hidden, r.kind, r.target_token_id AS targetTokenId, r.created_at AS createdAt
   FROM session_rolls r
   JOIN users u ON u.id = r.user_id
   LEFT JOIN characters c ON c.id = r.character_id
 `;
 
+const ROLL_KINDS = ['check', 'attack', 'damage'];
+
+// A token the actor can see: GMs see every token in the session, players only
+// the player layer of the active scene.
+function visibleToken(tokenId, sessionId, gm) {
+  const row = db.prepare(`
+    SELECT t.id, t.layer, sc.active FROM tokens t JOIN scenes sc ON sc.id = t.scene_id
+    WHERE t.id = ? AND sc.session_id = ?
+  `).get(tokenId, sessionId);
+  if (!row) return null;
+  if (!gm && (row.layer !== 'player' || row.active !== 1)) return null;
+  return row;
+}
+
 function rollJson(row) {
   return { ...row, hidden: row.hidden === 1 };
+}
+
+// Players do not learn about tokens they cannot see, even by id.
+function rollForPlayers(roll, sessionId) {
+  if (roll.targetTokenId === null || visibleToken(roll.targetTokenId, sessionId, false)) return roll;
+  return { ...roll, targetTokenId: null };
 }
 
 app.get('/api/sessions/:id/rolls', requireAuth, (req, res) => {
@@ -805,7 +828,7 @@ app.get('/api/sessions/:id/rolls', requireAuth, (req, res) => {
     ORDER BY r.id DESC
     LIMIT 40
   `).all(sessionId, gm ? 1 : 0);
-  res.json({ rolls: rolls.map(rollJson) });
+  res.json({ rolls: rolls.map((row) => (gm ? rollJson(row) : rollForPlayers(rollJson(row), sessionId))) });
 });
 
 app.post('/api/sessions/:id/rolls', requireAuth, (req, res) => {
@@ -826,6 +849,16 @@ app.post('/api/sessions/:id/rolls', requireAuth, (req, res) => {
     return res.status(403).json({ error: 'Only a GM can roll in secret.' });
   }
 
+  const kind = body.kind === undefined ? 'check' : body.kind;
+  if (!ROLL_KINDS.includes(kind)) return res.status(400).json({ error: 'kind must be check, attack, or damage.' });
+  let targetTokenId = null;
+  if (body.targetTokenId !== undefined && body.targetTokenId !== null) {
+    if (kind === 'check') return res.status(400).json({ error: 'Only attack and damage rolls can have a target.' });
+    const target = visibleToken(body.targetTokenId, sessionId, isSessionAdmin(sessionId, req.user.id));
+    if (!target) return res.status(400).json({ error: 'Target not found.' });
+    targetTokenId = target.id;
+  }
+
   let characterId = null;
   if (body.characterId !== undefined && body.characterId !== null && body.characterId !== '') {
     const character = db.prepare('SELECT id, user_id FROM characters WHERE id = ? AND session_id = ?')
@@ -837,12 +870,12 @@ app.post('/api/sessions/:id/rolls', requireAuth, (req, res) => {
   }
 
   const info = db.prepare(
-    'INSERT INTO session_rolls (session_id, user_id, character_id, label, detail, total, hidden) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(sessionId, req.user.id, characterId, label, detail, total, hidden ? 1 : 0);
+    'INSERT INTO session_rolls (session_id, user_id, character_id, label, detail, total, hidden, kind, target_token_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(sessionId, req.user.id, characterId, label, detail, total, hidden ? 1 : 0, kind, targetTokenId);
 
   const roll = rollJson(db.prepare(`${ROLL_SELECT} WHERE r.id = ?`).get(info.lastInsertRowid));
-  if (hidden) publishToGms(sessionId, { type: 'roll', roll });
-  else publish(sessionId, { type: 'roll', roll });
+  publishToGms(sessionId, { type: 'roll', roll });
+  if (!hidden) publishToPlayers(sessionId, { type: 'roll', roll: rollForPlayers(roll, sessionId) });
   res.json({ roll });
 });
 
@@ -853,7 +886,8 @@ app.post('/api/sessions/:id/rolls/:rollId/reveal', requireAuth, (req, res) => {
   if (!row) return res.status(404).json({ error: 'Roll not found.' });
   if (row.hidden === 1) db.prepare('UPDATE session_rolls SET hidden = 0 WHERE id = ?').run(row.id);
   const roll = rollJson({ ...row, hidden: 0 });
-  publish(s.id, { type: 'roll-revealed', roll });
+  publishToGms(s.id, { type: 'roll-revealed', roll });
+  publishToPlayers(s.id, { type: 'roll-revealed', roll: rollForPlayers(roll, s.id) });
   res.json({ roll });
 });
 
@@ -927,7 +961,10 @@ app.get('/api/sessions/:id/events', requireAuth, (req, res) => {
 });
 
 // ---------- Table, handouts, and calls ----------
-registerTableRoutes(app, { requireAuth, isMember, isSessionAdmin, publish, publishToGms, publishToPlayers, plainText });
+const routeDeps = { requireAuth, isMember, isSessionAdmin, publish, publishToGms, publishToPlayers, plainText };
+registerNpcRoutes(app, routeDeps);
+const { publishEncounter } = registerEncounterRoutes(app, routeDeps);
+registerTableRoutes(app, { ...routeDeps, publishEncounter });
 
 // ---------- Static frontend ----------
 // Old bookmarks still use *.html query-string URLs. The Next UI lives at

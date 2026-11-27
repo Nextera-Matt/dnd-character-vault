@@ -9,6 +9,8 @@ export type CombatEdit = {
   conditions?: string;
   slotsUsed?: Record<string, number>;
   usesUsed?: Record<string, number>;
+  /** Free uses spent per prepared spell name, such as Shield once per long rest. */
+  spellFreeUsed?: Record<string, number>;
 };
 
 export type CombatResult = {
@@ -18,6 +20,9 @@ export type CombatResult = {
   hpMax: number;
   tempHp: number;
   conditions: string;
+  slots?: SessionCharacter["slots"];
+  resourcesUsed?: Record<string, number>;
+  spellFreeUsed?: Record<string, number>;
 };
 
 function staleUpdatedAt(err: unknown): string | null {

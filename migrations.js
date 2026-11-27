@@ -27,6 +27,53 @@ function migrate(db) {
   if (!hasColumn(db, 'session_rolls', 'hidden')) {
     db.exec('ALTER TABLE session_rolls ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0');
   }
+
+  // GM-only stat blocks. A token placed from one keeps its own HP, so three
+  // goblins from one block are hurt separately.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS npcs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      data TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_npcs_session ON npcs(session_id);
+  `);
+  if (!hasColumn(db, 'tokens', 'npc_id')) {
+    db.exec('ALTER TABLE tokens ADD COLUMN npc_id INTEGER REFERENCES npcs(id) ON DELETE SET NULL');
+  }
+  if (!hasColumn(db, 'tokens', 'hp_cur')) db.exec('ALTER TABLE tokens ADD COLUMN hp_cur INTEGER');
+  if (!hasColumn(db, 'tokens', 'hp_max')) db.exec('ALTER TABLE tokens ADD COLUMN hp_max INTEGER');
+  if (!hasColumn(db, 'tokens', 'conditions')) {
+    db.exec("ALTER TABLE tokens ADD COLUMN conditions TEXT NOT NULL DEFAULT ''");
+  }
+
+  // Attack and damage rolls can name the token they were aimed at.
+  if (!hasColumn(db, 'session_rolls', 'kind')) {
+    db.exec("ALTER TABLE session_rolls ADD COLUMN kind TEXT NOT NULL DEFAULT 'check'");
+  }
+  if (!hasColumn(db, 'session_rolls', 'target_token_id')) {
+    db.exec('ALTER TABLE session_rolls ADD COLUMN target_token_id INTEGER REFERENCES tokens(id) ON DELETE SET NULL');
+  }
+
+  // One running encounter per session; entries follow their token.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS encounters (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id INTEGER NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,
+      round INTEGER NOT NULL DEFAULT 1,
+      active_entry_id INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS encounter_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      encounter_id INTEGER NOT NULL REFERENCES encounters(id) ON DELETE CASCADE,
+      token_id INTEGER NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
+      initiative INTEGER NOT NULL,
+      UNIQUE (encounter_id, token_id)
+    );
+  `);
 }
 
 module.exports = { migrate };

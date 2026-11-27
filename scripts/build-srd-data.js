@@ -118,6 +118,17 @@ const items = readAllMd(itemsDir)
   .filter(item => RARITY_WORDS.test(item.type + ' ' + item.rarity))
   .sort((a, b) => a.name.localeCompare(b.name));
 
+const { parseMonster } = require('./srd-monsters');
+const monstersDir = path.join(srcRoot, 'dnd/521/markdown/Monsters');
+const monsters = readAllMd(monstersDir)
+  .map((file) => parseMonster(fs.readFileSync(file, 'utf8')))
+  .filter((monster) => monster.name && monster.actions.length)
+  .sort((a, b) => a.name.localeCompare(b.name));
+const goblinBoss = monsters.find((monster) => monster.name === 'Goblin Boss');
+if (!goblinBoss || goblinBoss.ac !== 17 || goblinBoss.hp !== 21 || goblinBoss.actions[1].damage !== '1d6+2') {
+  throw new Error('Goblin Boss did not parse into the expected stat block.');
+}
+
 const { parseClasses } = require('./srd-extract');
 const extracted = parseClasses(srcRoot);
 const catalog = {
@@ -159,9 +170,10 @@ for (const outDir of outDirs) {
   fs.writeFileSync(path.join(outDir, 'srd-items.json'), JSON.stringify(items));
   fs.writeFileSync(path.join(outDir, 'srd-equipment.json'), JSON.stringify(extracted.equipment));
   fs.writeFileSync(path.join(outDir, 'srd-classes.json'), JSON.stringify(catalog));
+  fs.writeFileSync(path.join(outDir, 'srd-monsters.json'), JSON.stringify(monsters));
 }
 
-console.log(`Parsed ${spells.length} spells, ${items.length} magic items, ${extracted.equipment.length} equipment entries, ${extracted.classes.length} classes.`);
+console.log(`Parsed ${spells.length} spells, ${items.length} magic items, ${extracted.equipment.length} equipment entries, ${extracted.classes.length} classes, ${monsters.length} monsters.`);
 console.log('Sample spell:', JSON.stringify(spells.find(s => s.name === 'Fireball'), null, 2));
 console.log('Sample item:', JSON.stringify(items.find(i => i.name === 'Bag of Holding'), null, 2));
 console.log('Sorcerer 4:', JSON.stringify({

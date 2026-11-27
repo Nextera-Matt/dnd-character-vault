@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, utcStamp } from "@/lib/api";
 import { isRollCommand, rollFormula } from "@/lib/dice";
 import type { SessionRoll } from "@/lib/types";
@@ -15,7 +15,16 @@ type ChatMessage = {
 
 type LogTab = "chat" | "rolls";
 
-export function TableLog({ sessionId, isGm }: { sessionId: string; isGm: boolean }) {
+export function TableLog({
+  sessionId,
+  isGm,
+  renderTarget,
+}: {
+  sessionId: string;
+  isGm: boolean;
+  /** Extra line under a roll aimed at a token, such as hit or miss. */
+  renderTarget?: (roll: SessionRoll) => ReactNode;
+}) {
   const [tab, setTab] = useState<LogTab>("chat");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [rolls, setRolls] = useState<SessionRoll[]>([]);
@@ -162,6 +171,7 @@ export function TableLog({ sessionId, isGm }: { sessionId: string; isGm: boolean
                 {roll.label}
                 {roll.detail ? ` · ${roll.detail}` : ""}
               </span>
+              {renderTarget ? renderTarget(roll) : null}
               {roll.hidden ? (
                 <span className="mt-0.5 flex items-center gap-2 text-[0.7rem] text-[var(--veil)]">
                   Secret: only GMs see this

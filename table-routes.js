@@ -4,6 +4,8 @@ const path = require('path');
 const Busboy = require('busboy');
 const sanitizeHtml = require('sanitize-html');
 const db = require('./db');
+const { hpState } = require('./npc-data');
+const { plainText, CONDITIONS_MAX } = require('./character-data');
 
 const UPLOAD_DIR = path.join(__dirname, 'data', 'uploads');
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -150,8 +152,9 @@ function sceneSummary(row) {
   return { id: row.id, name: row.name, active: row.active === 1 };
 }
 
-function tokenJson(row) {
-  return {
+// GMs see an NPC's stat block link and exact HP; players only a coarse state.
+function tokenJson(row, forGm) {
+  const token = {
     id: row.id,
     sceneId: row.scene_id,
     characterId: row.character_id,
@@ -167,8 +170,16 @@ function tokenJson(row) {
     lightBright: row.light_bright,
     lightDim: row.light_dim,
     imagePath: row.image_path || null,
+    conditions: row.conditions || '',
+    hpState: hpState(row.hp_cur, row.hp_max),
     createdAt: row.created_at,
   };
+  if (forGm) {
+    token.npcId = row.npc_id ?? null;
+    token.hpCur = row.hp_cur ?? null;
+    token.hpMax = row.hp_max ?? null;
+  }
+  return token;
 }
 
 function wallJson(row) {
@@ -221,7 +232,7 @@ function loadTokens(sceneId, isAdmin) {
   const sql = isAdmin
     ? 'SELECT * FROM tokens WHERE scene_id = ? ORDER BY id ASC'
     : "SELECT * FROM tokens WHERE scene_id = ? AND layer = 'player' ORDER BY id ASC";
-  return db.prepare(sql).all(sceneId).map(tokenJson);
+  return db.prepare(sql).all(sceneId).map((row) => tokenJson(row, isAdmin));
 }
 
 function loadWalls(sceneId) {
@@ -492,6 +503,76 @@ function iceServersFor(userId) {
   ];
 }
 
+function npcInSession(npcId, sessionId) {
+  const row = db.prepare('SELECT id, data FROM npcs WHERE id = ? AND session_id = ?').get(npcId, sessionId);
+  if (!row) return null;
+  try {
+    return { id: row.id, hp: JSON.parse(row.data).hp };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('Corrupt NPC stat block', { npcId: row.id, message });
+    return null;
+  }
+}
+
+// GM-only token health: link a stat block, set or change instance HP, conditions.
+// hpChange is signed and clamps to 0..hpMax. Returns { sets, params } or { error }.
+function tokenHealthUpdate(existing, body, sessionId) {
+  const sets = [];
+  const params = [];
+  let hpMax = existing.hp_max;
+  let hpCur = existing.hp_cur;
+  if (hasOwn(body, 'npcId')) {
+    if (body.npcId === null) {
+      sets.push('npc_id = ?');
+      params.push(null);
+    } else {
+      const npc = npcInSession(body.npcId, sessionId);
+      if (!npc) return { error: 'That NPC is not in this session.' };
+      sets.push('npc_id = ?');
+      params.push(npc.id);
+      hpMax = npc.hp;
+      hpCur = npc.hp;
+    }
+  }
+  if (hasOwn(body, 'hpMax')) {
+    if (body.hpMax === null) {
+      hpMax = null;
+      hpCur = null;
+    } else {
+      hpMax = boundedInt(body.hpMax, 1, 9999);
+      if (hpMax === null) return { error: 'hpMax must be a whole number from 1 to 9999.' };
+      if (hpCur === null || hpCur === undefined) hpCur = hpMax;
+    }
+  }
+  if (hasOwn(body, 'hpCur') && hasOwn(body, 'hpChange')) return { error: 'Send hpChange or hpCur, not both.' };
+  if (hasOwn(body, 'hpCur')) {
+    hpCur = boundedInt(body.hpCur, 0, 9999);
+    if (hpCur === null) return { error: 'hpCur must be a whole number from 0 to 9999.' };
+  }
+  if (hasOwn(body, 'hpChange')) {
+    const change = boundedInt(body.hpChange, -9999, 9999);
+    if (change === null || change === 0) return { error: 'hpChange must be a non-zero whole number.' };
+    if (hpCur === null || hpCur === undefined) return { error: 'This token has no HP to change.' };
+    hpCur += change;
+  }
+  const touched = ['npcId', 'hpMax', 'hpCur', 'hpChange'].some((key) => hasOwn(body, key));
+  if (touched) {
+    if ((hpCur !== null && hpCur !== undefined) && (hpMax === null || hpMax === undefined)) {
+      return { error: 'Set hpMax before hpCur.' };
+    }
+    const clamped = hpMax === null || hpMax === undefined ? null : Math.max(0, Math.min(hpMax, hpCur));
+    sets.push('hp_max = ?', 'hp_cur = ?');
+    params.push(hpMax ?? null, clamped);
+  }
+  if (hasOwn(body, 'conditions')) {
+    if (typeof body.conditions !== 'string') return { error: 'Conditions must be text.' };
+    sets.push('conditions = ?');
+    params.push(plainText(body.conditions, CONDITIONS_MAX));
+  }
+  return { sets, params };
+}
+
 function resolveLayer(value, isAdmin) {
   if (value === undefined) return { layer: 'player' };
   if (value !== 'player' && value !== 'gm') return { error: 'Layer must be player or gm.' };
@@ -500,7 +581,7 @@ function resolveLayer(value, isAdmin) {
 }
 
 function registerTableRoutes(app, deps) {
-  const { requireAuth, isMember, isSessionAdmin, publish, publishToGms, publishToPlayers, plainText } = deps;
+  const { requireAuth, isMember, isSessionAdmin, publish, publishToGms, publishToPlayers, plainText, publishEncounter } = deps;
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
   // Players only ever receive the active scene and the player layer.
@@ -510,11 +591,15 @@ function registerTableRoutes(app, deps) {
     else publishToGms(sessionId, event);
   }
 
-  function publishToken(sessionId, token) {
-    const gmLayer = token.layer === 'gm';
-    publishOnScene(sessionId, token.sceneId, { type: 'token', token }, gmLayer);
+  function publishToken(sessionId, row) {
+    publishToGms(sessionId, { type: 'token', token: tokenJson(row, true) });
     // A token moved onto the GM layer has to disappear for players who saw it.
-    if (gmLayer) publishToPlayers(sessionId, { type: 'token-removed', tokenId: token.id });
+    if (row.layer === 'gm') {
+      publishToPlayers(sessionId, { type: 'token-removed', tokenId: row.id });
+      return;
+    }
+    const scene = db.prepare('SELECT active FROM scenes WHERE id = ?').get(row.scene_id);
+    if (scene && scene.active === 1) publishToPlayers(sessionId, { type: 'token', token: tokenJson(row, false) });
   }
 
   function publishScene(sessionId, scene, wasActive) {
@@ -662,6 +747,7 @@ function registerTableRoutes(app, deps) {
     save();
     const scene = sceneJson(db.prepare('SELECT * FROM scenes WHERE id = ?').get(existing.id));
     publishScene(session.id, scene, existing.active === 1);
+    if (scene.active !== (existing.active === 1) || activate) publishEncounter(session.id);
     res.json({ scene });
   });
 
@@ -734,9 +820,16 @@ function registerTableRoutes(app, deps) {
     if (visionRadius === null || lightBright === null || lightDim === null) {
       return res.status(400).json({ error: 'Vision and light radii must be numbers from 0 to 1000.' });
     }
+    let npc = null;
+    if (hasOwn(body, 'npcId') && body.npcId !== null) {
+      if (!isAdmin) return res.status(403).json({ error: 'Only a GM can place an NPC.' });
+      npc = npcInSession(body.npcId, session.id);
+      if (!npc) return res.status(400).json({ error: 'That NPC is not in this session.' });
+    }
     let characterId = null;
-    let ownerUserId = req.user.id;
+    let ownerUserId = npc ? null : req.user.id;
     if (hasOwn(body, 'characterId') && body.characterId !== null) {
+      if (npc) return res.status(400).json({ error: 'A token is a character or an NPC, not both.' });
       const character = db.prepare('SELECT id, user_id FROM characters WHERE id = ? AND session_id = ?')
         .get(body.characterId, session.id);
       if (!character) return res.status(400).json({ error: 'That character is not in this session.' });
@@ -749,15 +842,15 @@ function registerTableRoutes(app, deps) {
     const info = db.prepare(`
       INSERT INTO tokens (
         scene_id, character_id, owner_user_id, name, color, x, y, size, layer, vision,
-        vision_radius, light_bright, light_dim
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        vision_radius, light_bright, light_dim, npc_id, hp_cur, hp_max
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       scene.id, characterId, ownerUserId, name, color, x, y, size, layerResult.layer, vision,
-      visionRadius, lightBright, lightDim
+      visionRadius, lightBright, lightDim, npc ? npc.id : null, npc ? npc.hp : null, npc ? npc.hp : null
     );
-    const token = tokenJson(db.prepare('SELECT * FROM tokens WHERE id = ?').get(insertedId(info)));
-    publishToken(session.id, token);
-    res.json({ token });
+    const row = db.prepare('SELECT * FROM tokens WHERE id = ?').get(insertedId(info));
+    publishToken(session.id, row);
+    res.json({ token: tokenJson(row, isAdmin) });
   });
 
   app.patch('/api/sessions/:id/tokens/:tokenId', requireAuth, (req, res) => {
@@ -865,11 +958,16 @@ function registerTableRoutes(app, deps) {
         params.push(character.id);
       }
     }
+    const health = isAdmin ? tokenHealthUpdate(existing, body, session.id) : { sets: [], params: [] };
+    if (health.error) return res.status(400).json({ error: health.error });
+    sets.push(...health.sets);
+    params.push(...health.params);
     if (sets.length === 0) return res.status(400).json({ error: 'Nothing to update.' });
     db.prepare(`UPDATE tokens SET ${sets.join(', ')} WHERE id = ?`).run(...params, existing.id);
-    const token = tokenJson(db.prepare('SELECT * FROM tokens WHERE id = ?').get(existing.id));
-    publishToken(session.id, token);
-    res.json({ token });
+    const row = db.prepare('SELECT * FROM tokens WHERE id = ?').get(existing.id);
+    publishToken(session.id, row);
+    if (row.layer !== existing.layer) publishEncounter(session.id);
+    res.json({ token: tokenJson(row, isAdmin) });
   });
 
   app.delete('/api/sessions/:id/tokens/:tokenId', requireAuth, (req, res) => {
@@ -886,6 +984,7 @@ function registerTableRoutes(app, deps) {
     db.prepare('DELETE FROM tokens WHERE id = ?').run(existing.id);
     if (existing.image_path) removeUpload(existing.image_path);
     publish(session.id, { type: 'token-removed', tokenId: existing.id });
+    publishEncounter(session.id);
     res.json({ ok: true });
   });
 
