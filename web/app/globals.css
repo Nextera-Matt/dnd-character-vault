@@ -611,30 +611,49 @@ summary.btn::-webkit-details-marker {
   }
 }
 
-.table-hud {
-  display: flex;
-  flex-direction: column;
+.sheet-spread,
+.sheet-play {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
 }
 
-.table-hud > section {
-  padding-top: 1.25rem;
-  padding-bottom: 1.25rem;
-}
-
-.table-hud > #attacks { order: 1; }
-.table-hud > #spells { order: 2; }
-.table-hud > #vitals { order: 3; }
-.table-hud > #gear { order: 4; }
-.table-hud > #story { order: 5; }
-
-.table-hud h2 {
-  font-size: 1.25rem;
-  margin-bottom: 0.75rem;
-}
-
-.table-hud .book-page {
+.sheet-play .book-page {
   animation: none;
   transform: none;
+}
+
+@media (min-width: 1024px) {
+  .sheet-spread {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 2.5rem;
+    row-gap: 2rem;
+    grid-template-areas:
+      "vitals combat"
+      "vitals spells"
+      "gear journal";
+  }
+
+  .sheet-spread > #vitals { grid-area: vitals; }
+  .sheet-spread > #attacks { grid-area: combat; }
+  .sheet-spread > #spells { grid-area: spells; }
+  .sheet-spread > #gear { grid-area: gear; }
+  .sheet-spread > #story { grid-area: journal; }
+
+  .sheet-play {
+    grid-template-columns: 11rem minmax(0, 1.35fr) minmax(0, 1fr);
+    column-gap: 1.25rem;
+    row-gap: 1.5rem;
+    grid-template-areas:
+      "vitals combat casts"
+      "gear gear gear";
+  }
+
+  .sheet-play > #vitals { grid-area: vitals; }
+  .sheet-play > #attacks { grid-area: combat; }
+  .sheet-play > #spells { grid-area: casts; }
+  .sheet-play > #gear { grid-area: gear; }
 }
 
 .die-face {

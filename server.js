@@ -8,7 +8,7 @@ const rateLimit = require('express-rate-limit');
 const path = require('path');
 const db = require('./db');
 const defaultTemplate = require('./default-template');
-const { mergeCharacterData, parseStoredCharacter, plainText } = require('./character-data');
+const { mergeCharacterData, parseStoredCharacter, plainText, CONDITIONS_MAX } = require('./character-data');
 const { subscribe, publish } = require('./session-live');
 const { registerTableRoutes } = require('./table-routes');
 
@@ -616,7 +616,7 @@ app.patch('/api/characters/:id/vitals', requireAuth, (req, res) => {
   existing.vitals.hpCur = next.hpCur;
   existing.vitals.hpMax = next.hpMax;
   existing.vitals.ac = next.ac;
-  if (hasConditions) existing.vitals.conditions = plainText(body.conditions, 80);
+  if (hasConditions) existing.vitals.conditions = plainText(body.conditions, CONDITIONS_MAX);
 
   const merged = mergeCharacterData(existing, existing);
   if (!merged.ok) return res.status(400).json({ error: merged.error });

@@ -15,23 +15,88 @@ jobs:
           node-version: "22"
 
       - name: Install test dependencies
+        id: deps
         working-directory: tests/node_modules_cache
         run: npm install
 
-      - name: Run test suite
-        run: npm test
+      - name: API
+        id: api
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node --experimental-strip-types --test tests/api.test.js
 
-      - name: Check server.js syntax
+      - name: Sheet
+        id: sheet
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node --experimental-strip-types --test tests/sheet.test.mjs
+
+      - name: Level up
+        id: level-up
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node --experimental-strip-types --test tests/level-up.test.mjs
+
+      - name: Creation
+        id: creation
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node --experimental-strip-types --test tests/creation.test.mjs
+
+      - name: Gear
+        id: gear
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node --experimental-strip-types --test tests/gear.test.mjs
+
+      - name: Grid
+        id: grid
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node --experimental-strip-types --test tests/grid.test.mjs
+
+      - name: Conditions
+        id: conditions
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node --experimental-strip-types --test tests/conditions.test.mjs
+
+      - name: server.js syntax
+        id: syntax-server
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: node -c server.js
 
-      - name: Check default-template.js syntax
+      - name: default-template.js syntax
+        id: syntax-template
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: node -c default-template.js
 
-      - name: Check character-data.js syntax
+      - name: character-data.js syntax
+        id: syntax-character
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: node -c character-data.js
 
-      - name: Check session-live.js syntax
+      - name: session-live.js syntax
+        id: syntax-live
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: node -c session-live.js
+
+      - name: All suites passed
+        if: always()
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            echo "$1: $2"
+            if [ "$2" != "success" ]; then
+              fail=1
+            fi
+          }
+          check "API" "${{ steps.api.outcome }}"
+          check "Sheet" "${{ steps.sheet.outcome }}"
+          check "Level up" "${{ steps.level-up.outcome }}"
+          check "Creation" "${{ steps.creation.outcome }}"
+          check "Gear" "${{ steps.gear.outcome }}"
+          check "Grid" "${{ steps.grid.outcome }}"
+          check "Conditions" "${{ steps.conditions.outcome }}"
+          check "server.js syntax" "${{ steps.syntax-server.outcome }}"
+          check "default-template.js syntax" "${{ steps.syntax-template.outcome }}"
+          check "character-data.js syntax" "${{ steps.syntax-character.outcome }}"
+          check "session-live.js syntax" "${{ steps.syntax-live.outcome }}"
+          exit "$fail"
 
   deploy:
     needs: test

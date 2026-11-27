@@ -37,6 +37,8 @@ function asString(value, fallback) {
   return typeof value === 'string' ? value : fallback;
 }
 
+const CONDITIONS_MAX = 240;
+
 function plainText(value, maxLen) {
   if (typeof value !== 'string') return '';
   return value.replace(/<[^>]*>/g, '').replace(/[\u0000-\u001F]/g, '').trim().slice(0, maxLen);
@@ -139,7 +141,7 @@ function mergeCharacterData(incoming, existing) {
       prof: asNumber(incomingVitals.prof ?? storedVitals.prof, base.vitals.prof),
       gold: asNumber(incomingVitals.gold ?? storedVitals.gold, base.vitals.gold),
       init: asString(incomingVitals.init ?? storedVitals.init, base.vitals.init),
-      conditions: plainText(incomingVitals.conditions ?? storedVitals.conditions, 80),
+      conditions: plainText(incomingVitals.conditions ?? storedVitals.conditions, CONDITIONS_MAX),
     },
     quad: {
       ...base.quad,
@@ -187,4 +189,5 @@ module.exports = {
   sanitizeCharacterData,
   parseStoredCharacter,
   plainText,
+  CONDITIONS_MAX,
 };

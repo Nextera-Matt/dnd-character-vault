@@ -4,6 +4,7 @@ import { createElement, useEffect, useLayoutEffect, useRef, useState, type FormE
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AutocompleteInput } from "@/components/AutocompleteInput";
+import { ConditionPicker } from "@/components/ConditionPicker";
 import { GearBag } from "@/components/GearBag";
 import { ClassChoicePanel, LEVEL_TIP, LevelGuide } from "@/components/LevelGuide";
 import { DiceTray, type AnnouncedRoll, type DiceHandle } from "@/components/DiceTray";
@@ -11,6 +12,7 @@ import { MotionPage } from "@/components/Motion";
 import { ThemeSwitcher } from "@/components/ThemeProvider";
 import { ApiError, api } from "@/lib/api";
 import { choiceSummary, readChoices } from "@/lib/classes";
+import { removeOtherCondition, setExhaustionLevel, toggleCondition } from "@/lib/conditions";
 import { repairLoadedSheet, syncAutomaticTotals } from "@/lib/creation";
 import { applyCatalogToGear, normalizeGearList, type GearCatalog } from "@/lib/gear";
 import {
@@ -487,7 +489,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         {headerSummary.length ? (
           <p className="sheet-header-summary text-[var(--ink-dim)]">{headerSummary.join(" · ")}</p>
         ) : null}
-        <div className={`mx-auto flex flex-wrap items-center justify-center gap-3 ${table ? "mt-3 max-w-[920px]" : "mt-4 max-w-[640px]"}`}>
+        <div className="mx-auto mt-4 flex max-w-[1120px] flex-wrap items-center justify-center gap-3">
           <label
             className="inline-flex items-center gap-2 font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]"
             title={LEVEL_TIP}
@@ -526,7 +528,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             onClose={() => setLevelGuide(null)}
           />
         ) : null}
-        <div className={`mx-auto border border-[var(--hairline)] bg-[var(--bg-raised)] ${table ? "grid grid-cols-5 max-w-[920px] mt-4" : "flex justify-center flex-wrap max-w-[640px] mt-8"}`}>
+        <div className={`mx-auto mt-4 max-w-[1120px] border border-[var(--hairline)] bg-[var(--bg-raised)] ${table ? "grid grid-cols-5" : "flex flex-wrap justify-center"}`}>
           <Vital label="AC" disabled={!isOwner} value={state.vitals.ac} onChange={(n) => patch((d) => { d.vitals.ac = n; })} table={table} />
           <div className={`text-center border-r border-[var(--hairline)] flex flex-col justify-center ${table ? "min-h-[7.5rem] px-2 py-3" : "flex-1 min-w-[90px] py-4"}`}>
             <div className={`font-[family-name:var(--font-mono)] flex items-center justify-center ${table ? "text-4xl" : "text-[1.6rem]"}`}>
@@ -583,21 +585,16 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           </div>
           <Vital last label="Prof" disabled={!isOwner} value={state.vitals.prof} onChange={(n) => patch((d) => { d.vitals.prof = n; })} table={table} />
         </div>
-        <label className={`mx-auto mt-3 text-sm text-[var(--ink-dim)] ${table ? "flex items-center gap-3 max-w-[920px] text-left" : "block max-w-[640px] text-center"}`}>
-          <span className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase shrink-0">Conditions</span>
-          <CaretInput
-            className={`ghost-input ${table ? "flex-1 border-b border-dotted border-[var(--hairline)] text-left" : "block w-full mt-1 text-center"}`}
-            disabled={!isOwner}
-            maxLength={80}
-            aria-label="Conditions"
-            placeholder={isOwner ? "poisoned, concentrating…" : ""}
-            value={state.vitals.conditions || ""}
-            onValue={(raw) => patch((d) => { d.vitals.conditions = raw; })}
-          />
-        </label>
+        <ConditionPicker
+          value={state.vitals.conditions || ""}
+          disabled={!isOwner}
+          onToggle={(name) => patch((d) => { d.vitals.conditions = toggleCondition(d.vitals.conditions, name); })}
+          onExhaustion={(level) => patch((d) => { d.vitals.conditions = setExhaustionLevel(d.vitals.conditions, level); })}
+          onRemoveOther={(token) => patch((d) => { d.vitals.conditions = removeOtherCondition(d.vitals.conditions, token); })}
+        />
       </header>
 
-      <main className={`max-w-[760px] mx-auto px-6 pb-24 ${mode === "table" ? "max-w-[920px] table-hud" : "book-stage"}`}>
+      <main className="mx-auto max-w-[1120px] px-6 pb-24">
         {mode === "chronicle" ? (
           <div className="flex flex-wrap justify-center gap-2 mb-4">
             {[
@@ -621,10 +618,17 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             ))}
           </div>
         ) : null}
-        <section id="vitals" className="py-12 border-b border-[var(--hairline)] book-page">
-          <Eyebrow>I. Vitals & Traits</Eyebrow>
-          <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">Body & Bearing</h2>
-          <div className={table ? "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 mb-6" : "grid grid-cols-[repeat(auto-fit,minmax(90px,1fr))] gap-3 mb-8"}>
+        <div className={table ? "sheet-play" : "book-stage sheet-spread"}>
+        <section id="vitals" className="book-page py-4">
+          {table ? (
+            <h2 className="mb-3 font-[family-name:var(--font-cinzel)] text-sm text-[var(--gold)]">Abilities</h2>
+          ) : (
+            <>
+              <Eyebrow>I. Vitals & Traits</Eyebrow>
+              <h2 className="mb-6 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Body & Bearing</h2>
+            </>
+          )}
+          <div className={table ? "grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-1" : "mb-8 grid grid-cols-[repeat(auto-fit,minmax(90px,1fr))] gap-3"}>
             {state.abilities.map((a, i) => {
               const m = mod(a.score);
               const saveVal = m + (a.save ? Number(state.vitals.prof) : 0);
@@ -671,7 +675,9 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               );
             })}
           </div>
-          <div className="grid md:grid-cols-2 gap-8">
+          {table ? null : (
+          <>
+          <div className="grid gap-8 md:grid-cols-2">
             <div>
               <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mb-2">Skills</h3>
               {state.skills.map((sk, i) => {
@@ -788,26 +794,12 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               + Add trait
             </button>
           ) : null}
+          </>
+          )}
         </section>
 
-        <section id="attacks" className="py-12 border-b border-[var(--hairline)] book-page">
-          <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">Attacks</h2>
-          {table
-            ? tableSpells.map((row) => {
-                const level = Math.max(0, Math.floor(Number(row.spell?.level) || 0));
-                const freeLeft = Math.max(0, Math.floor(Number(row.spell?.free) || 0)) - Math.max(0, Math.floor(Number(row.spell?.freeUsed) || 0));
-                return (
-                  <SpellCombatRow
-                    key={`${row.source}-${row.index}`}
-                    spell={row.spell}
-                    castLabel={row.source === "prepared" && level > 0 ? (freeLeft > 0 ? "Free" : "Cast") : undefined}
-                    onCast={row.source === "prepared" && level > 0 ? () => castPrepared(row.index) : undefined}
-                    onHit={() => dice.current?.rollD20(parseModifier(row.spell?.bonus || "+0"), (row.spell?.name || "Spell") + " — to hit")}
-                    onDmg={() => dice.current?.rollDamage(row.spell?.damage || "0", (row.spell?.name || "Spell") + " — damage")}
-                  />
-                );
-              })
-            : null}
+        <section id="attacks" className="book-page py-4">
+          <h2 className={`font-[family-name:var(--font-cinzel)] text-[var(--gold)] ${table ? "mb-3 text-xl" : "mb-6 text-[1.6rem]"}`}>Attacks</h2>
           {(table ? tableWeapons : (state.attacks || []).map((attack, index) => ({ attack, index }))).map(({ attack, index }) => (
             <AttackRow
               key={index}
@@ -834,8 +826,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           ) : null}
         </section>
 
-        <section id="spells" className="py-12 border-b border-[var(--hairline)] book-page">
-          <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">Spells & Slots</h2>
+        <section id="spells" className="book-page py-4">
+          <h2 className={`font-[family-name:var(--font-cinzel)] text-[var(--gold)] ${table ? "mb-3 text-xl" : "mb-6 text-[1.6rem]"}`}>{table ? "Cast" : "Spells & Slots"}</h2>
           {slots.map((tier, tierIdx) => (
             <div key={tier.level} className="flex flex-wrap items-center gap-2 mb-2 font-[family-name:var(--font-cinzel)] text-xs uppercase tracking-[0.08em] text-[var(--gold-dim)]">
               <span>{ordinal(tier.level)} Level</span>
@@ -887,6 +879,24 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               + Add spell level tier
             </button>
           ) : null}
+          {table
+            ? tableSpells.map((row) => {
+                const level = Math.max(0, Math.floor(Number(row.spell?.level) || 0));
+                const freeLeft = Math.max(0, Math.floor(Number(row.spell?.free) || 0)) - Math.max(0, Math.floor(Number(row.spell?.freeUsed) || 0));
+                return (
+                  <SpellCombatRow
+                    key={`${row.source}-${row.index}`}
+                    spell={row.spell}
+                    castLabel={row.source === "prepared" && level > 0 ? (freeLeft > 0 ? "Free" : "Cast") : undefined}
+                    onCast={row.source === "prepared" && level > 0 ? () => castPrepared(row.index) : undefined}
+                    onHit={() => dice.current?.rollD20(parseModifier(row.spell?.bonus || "+0"), (row.spell?.name || "Spell") + " — to hit")}
+                    onDmg={() => dice.current?.rollDamage(row.spell?.damage || "0", (row.spell?.name || "Spell") + " — damage")}
+                  />
+                );
+              })
+            : null}
+          {table ? null : (
+          <>
           <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mt-6 mb-3">Cantrips</h3>
           <SpellGrid
             items={state.cantrips}
@@ -943,9 +953,11 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               + Add spell
             </button>
           ) : null}
+          </>
+          )}
         </section>
 
-        <section id="gear" className="py-12 border-b border-[var(--hairline)] book-page">
+        <section id="gear" className="book-page py-4">
           <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">What I Carry</h2>
           <GearBag
             gear={state.gear}
@@ -972,7 +984,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           </div>
         </section>
 
-        <section id="story" className="py-12 book-page">
+        {table ? null : (
+        <section id="story" className="book-page py-4">
           <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">Notes from the Journal</h2>
           <div className="grid md:grid-cols-2 gap-x-8 gap-y-4 mb-8">
             {(["trait", "ideal", "bond", "flaw"] as const).map((k) => (
@@ -1001,6 +1014,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             onValue={(next) => patch((d) => { d.backstoryHTML = next; })}
           />
         </section>
+        )}
+        </div>
       </main>
       <footer className="text-center py-10 text-[var(--hairline)] font-[family-name:var(--font-mono)] text-xs tracking-[0.08em]">
         Character Vault
