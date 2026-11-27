@@ -52,6 +52,8 @@ jobs:
       - name: Conditions
         id: conditions
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        env:
+          NODE_PATH: tests/node_modules_cache/node_modules
         run: node --experimental-strip-types --test tests/conditions.test.mjs
 
       - name: server.js syntax
