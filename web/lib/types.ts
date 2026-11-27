@@ -28,6 +28,8 @@ export type SpellCard = {
   level?: number;
   free?: number;
   freeUsed?: number;
+  /** True keeps typed to-hit and damage. False or missing on a known spell follows the formula. */
+  override?: boolean;
 };
 
 export type Attack = {
@@ -35,6 +37,10 @@ export type Attack = {
   bonus: string;
   damage: string;
   range?: string;
+  /** True keeps typed numbers on an SRD weapon. False follows ability and proficiency. */
+  override?: boolean;
+  /** Added because the weapon is equipped; removed when it is not. */
+  fromGear?: boolean;
 };
 
 export type SlotTier = {
@@ -56,6 +62,11 @@ export type CharacterData = {
     prof: number;
     gold: number;
     initOverride?: boolean;
+    acOverride?: boolean;
+    profOverride?: boolean;
+    slotsOverride?: boolean;
+    tempHp?: number;
+    resourcesUsed?: Record<string, number>;
     conditions?: string;
     level?: number;
     sorceryPoints?: number;

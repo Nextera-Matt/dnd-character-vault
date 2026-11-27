@@ -590,7 +590,7 @@ export function LevelGuide({
         {down ? `What to remove from level ${from}` : `What you gain at level ${to}`}
       </h2>
       <p className="guide-done">
-        {speciesNow ? `${speciesNow.name} ${def.name}` : def.name}. Hit die d{def.hitDie}. Primary ability: {def.primaryAbilityText}. {down ? `Checking the step down from level ${from}.` : `From level ${from || "a new sheet"}.`} Nothing else on the sheet changes until you accept it.
+        {speciesNow ? `${speciesNow.name} ${def.name}` : def.name}. Hit die d{def.hitDie}. Primary ability: {def.primaryAbilityText}. {down ? `Checking the step down from level ${from}.` : `From level ${from || "a new sheet"}.`} Proficiency, slot totals, attacks, and spell numbers follow the level on their own unless you turned Auto off. Hit points and choices wait for you.
       </p>
 
       {creating ? (

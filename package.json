@@ -7,7 +7,7 @@
     "start": "node server.js",
     "dev:web": "npm run dev --prefix web",
     "build:web": "NEXT_EXPORT=1 npm run build --prefix web",
-    "test": "node --experimental-strip-types --test tests/api.test.js tests/sheet.test.mjs tests/level-up.test.mjs tests/creation.test.mjs tests/gear.test.mjs tests/grid.test.mjs tests/conditions.test.mjs"
+    "test": "node --experimental-strip-types --test tests/api.test.js tests/sheet.test.mjs tests/level-up.test.mjs tests/creation.test.mjs tests/gear.test.mjs tests/grid.test.mjs tests/conditions.test.mjs tests/derive.test.mjs"
   },
   "keywords": [],
   "author": "",

@@ -27,6 +27,8 @@ jobs:
           - name: Conditions
             file: tests/conditions.test.mjs
             node-path: tests/node_modules_cache/node_modules
+          - name: Live sheet
+            file: tests/derive.test.mjs
 
     steps:
       - uses: actions/checkout@v4

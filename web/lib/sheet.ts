@@ -51,6 +51,7 @@ export function normalizeSpellCard(card: {
   level?: unknown;
   free?: unknown;
   freeUsed?: unknown;
+  override?: unknown;
 } | null | undefined): {
   name: string;
   tag: string;
@@ -60,6 +61,7 @@ export function normalizeSpellCard(card: {
   level: number;
   free: number;
   freeUsed: number;
+  override?: boolean;
 } {
   const free = wholeNumber(card?.free);
   return {
@@ -71,6 +73,7 @@ export function normalizeSpellCard(card: {
     level: wholeNumber(card?.level),
     free,
     freeUsed: Math.min(wholeNumber(card?.freeUsed), free),
+    ...(typeof card?.override === "boolean" ? { override: card.override } : {}),
   };
 }
 

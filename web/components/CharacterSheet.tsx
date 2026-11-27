@@ -11,10 +11,22 @@ import { DiceTray, type AnnouncedRoll, type DiceHandle } from "@/components/Dice
 import { MotionPage } from "@/components/Motion";
 import { ThemeSwitcher } from "@/components/ThemeProvider";
 import { ApiError, api } from "@/lib/api";
-import { choiceSummary, readChoices } from "@/lib/classes";
+import { ABILITY_LABEL, choiceSummary, readChoices } from "@/lib/classes";
 import { removeOtherCondition, setExhaustionLevel, toggleCondition } from "@/lib/conditions";
 import { repairLoadedSheet, syncAutomaticTotals } from "@/lib/creation";
+import {
+  applyDerived,
+  applyHpChange,
+  deriveCombat,
+  derivedSpellRoll,
+  spendResource,
+  takeLongRest,
+  takeShortRest,
+  type DerivedCombat,
+} from "@/lib/derive";
 import { applyCatalogToGear, normalizeGearList, type GearCatalog } from "@/lib/gear";
+import { srdEquipment, srdSpellLine, useSrdSpells } from "@/lib/srd";
+import { RulesTip, type RulesTipContent } from "@/components/RulesTip";
 import {
   LANGUAGE_LIST,
   SKILL_LIST,
@@ -22,7 +34,6 @@ import {
   characterLevel,
   derivedInit,
   derivedSkillVal,
-  detectSheetClass,
   shownSkillModifier,
   fmtMod,
   initIsAuto,
@@ -88,12 +99,22 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   const updatedAtRef = useRef("");
   const gearTouched = useRef(false);
   const gearCatalogRef = useRef<GearCatalog | null>(null);
+  const srdSpells = useSrdSpells();
 
   function presentSheet(data: CharacterData): CharacterData {
     const loaded = loadedSheet(data);
     const catalog = gearCatalogRef.current;
     const geared = catalog ? { ...loaded, gear: applyCatalogToGear(loaded.gear, catalog) } : loaded;
     return repairLoadedSheet(geared);
+  }
+
+  /** Loaded data with live numbers applied. If that changed anything, the owner's copy is saved so the roster matches. */
+  function showLoadedSheet(data: CharacterData) {
+    const repaired = presentSheet(data);
+    const live = structuredClone(repaired);
+    applyDerived(live);
+    if (ownerRef.current && JSON.stringify(live) !== JSON.stringify(repaired)) saveRequested.current = true;
+    setState(live);
   }
 
   useEffect(() => {
@@ -115,6 +136,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
       if (!prev) return prev;
       const next = structuredClone(prev);
       mutator(next);
+      applyDerived(next);
       return next;
     });
   }
@@ -163,7 +185,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           updatedAtRef.current = p.updatedAt;
           setPayload(p);
           gearTouched.current = false;
-          setState(presentSheet(p.data));
+          showLoadedSheet(p.data);
           setSaveLabel("reloaded");
         } catch {
           setSaveLabel("conflict — reload the page");
@@ -189,11 +211,10 @@ export default function CharacterSheet({ charId }: { charId: string }) {
       try {
         const p = await api<CharacterPayload>(`/api/characters/${charId}`);
         if (cancelled) return;
-        const data = presentSheet(p.data);
         ownerRef.current = p.isOwner;
         updatedAtRef.current = p.updatedAt;
         setPayload(p);
-        setState(data);
+        showLoadedSheet(p.data);
         setSaveLabel(p.isOwner ? "saved" : "");
         if (p.isOwner) {
           const sess = await api<{ sessions: SessionSummary[] }>("/api/sessions");
@@ -302,6 +323,24 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   const headerSummary = choiceSummary(readChoices(state.choices));
   const sheet = state;
   const slots = Array.isArray(sheet.slots) ? sheet.slots : normalizeSlots(sheet.slots);
+  const live: DerivedCombat = deriveCombat(sheet);
+
+  function spellTip(card: SpellCard): RulesTipContent | null {
+    const spell = srdSpells?.get((card.name || "").trim().toLowerCase());
+    if (!spell) return card.info ? { title: card.name || "Spell", facts: [], body: card.info } : null;
+    const kind = spell.level === 0 ? `${spell.school} cantrip` : `${ordinal(spell.level)}-level ${spell.school}`;
+    return { title: spell.name, facts: [kind, spell.castingTime, spell.range, spell.components, spell.duration], body: spell.description };
+  }
+
+  function spellPlaceholder(card: SpellCard): string {
+    const spell = srdSpells?.get((card.name || "").trim().toLowerCase());
+    return spell ? srdSpellLine(spell) : "Cast time · range · duration";
+  }
+
+  function spellAuto(card: SpellCard): boolean | null {
+    if (!derivedSpellRoll(sheet, card, Number(sheet.vitals.prof) || 0, live.spellAbility, live.level)) return null;
+    return card.override !== true;
+  }
 
   function showPanel(next: SheetPanel) {
     setPage(next);
@@ -491,7 +530,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                       { method: "POST" },
                     );
                     gearTouched.current = false;
-                    setState(presentSheet(restored.data));
+                    showLoadedSheet(restored.data);
                     try {
                       const fresh = await api<CharacterPayload>(`/api/characters/${charId}`);
                       updatedAtRef.current = fresh.updatedAt;
@@ -543,11 +582,6 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             Level
             <LevelField level={shownLevel} disabled={!isOwner} onCommit={commitLevel} />
           </label>
-          {detectSheetClass(state) === "sorcerer" && typeof state.vitals.sorceryPoints === "number" ? (
-            <span className="font-[family-name:var(--font-mono)] text-xs text-[var(--ink-dim)]">
-              Sorcery points {state.vitals.sorceryPoints}
-            </span>
-          ) : null}
         </div>
         {levelJumpNote ? <p className="mx-auto mt-3 max-w-[640px] text-center text-sm text-[var(--ink-dim)]">{levelJumpNote}</p> : null}
         <ClassChoicePanel
@@ -576,7 +610,15 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         ) : null}
         <div className="combat-strip-scroll">
         <div className="combat-strip">
-          <Vital label="AC" disabled={!isOwner} value={state.vitals.ac} onChange={(n) => patch((d) => { d.vitals.ac = n; })} />
+          <Vital
+            label="AC"
+            disabled={!isOwner}
+            value={state.vitals.ac}
+            onChange={(n) => patch((d) => { d.vitals.ac = n; d.vitals.acOverride = true; })}
+            auto={state.vitals.acOverride !== true}
+            autoTitle={`Armor class from worn armor, shield, and Dexterity: ${live.ac}`}
+            onAuto={isOwner ? (on) => patch((d) => { d.vitals.acOverride = !on; }) : undefined}
+          />
           <div className="combat-cell">
             <div className="font-[family-name:var(--font-mono)] flex items-center justify-center text-[1.6rem]">
               <CaretInput className="w-10 text-center ghost-input" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Current HP" value={state.vitals.hpCur} onValue={(raw) => patch((d) => { d.vitals.hpCur = Number(raw) || 0; })} />
@@ -584,6 +626,10 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               <CaretInput className="w-10 text-center ghost-input" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Max HP" value={state.vitals.hpMax} onValue={(raw) => patch((d) => { d.vitals.hpMax = Number(raw) || 0; })} />
             </div>
             <div className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]">HP</div>
+            <label className="auto-toggle">
+              Temp
+              <CaretInput className="ml-1 w-8 text-center ghost-input font-[family-name:var(--font-mono)]" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Temporary HP" value={state.vitals.tempHp ?? 0} onValue={(raw) => patch((d) => { d.vitals.tempHp = Math.max(0, Math.floor(Number(raw) || 0)); })} />
+            </label>
           </div>
           <Vital label="Speed" disabled={!isOwner} value={state.vitals.speed} onChange={(n) => patch((d) => { d.vitals.speed = n; })} />
           <div className="combat-cell">
@@ -612,9 +658,35 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               </label>
             ) : null}
           </div>
-          <Vital label="Prof" disabled={!isOwner} value={state.vitals.prof} onChange={(n) => patch((d) => { d.vitals.prof = n; })} />
+          <Vital
+            label="Prof"
+            disabled={!isOwner}
+            value={state.vitals.prof}
+            onChange={(n) => patch((d) => { d.vitals.prof = n; d.vitals.profOverride = true; })}
+            auto={live.proficiency != null ? state.vitals.profOverride !== true : undefined}
+            autoTitle={live.proficiency != null ? `Proficiency from the class table at this level: +${live.proficiency}` : undefined}
+            onAuto={isOwner && live.proficiency != null ? (on) => patch((d) => { d.vitals.profOverride = !on; }) : undefined}
+          />
         </div>
         </div>
+        {isOwner ? (
+          <PlayRow
+            live={live}
+            onHp={(amount) => patch((d) => { applyHpChange(d.vitals, amount); })}
+            onSpend={(name, delta) => patch((d) => { spendResource(d, name, delta); })}
+            onShortRest={() => patch((d) => { takeShortRest(d); })}
+            onLongRest={() => {
+              if (!window.confirm("Take a Long Rest? Hit points, slots, and limited uses come back, and one level of Exhaustion is removed.")) return;
+              patch((d) => { takeLongRest(d); });
+            }}
+          />
+        ) : live.resources.length ? (
+          <div className="play-row">
+            {live.resources.map((counter) => (
+              <span key={counter.name} className="counter">{counter.name} {counter.max - counter.used}/{counter.max}</span>
+            ))}
+          </div>
+        ) : null}
         <ConditionPicker
           value={state.vitals.conditions || ""}
           disabled={!isOwner}
@@ -818,7 +890,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
         {page === "attacks" ? (
         <section id="attacks" className="book-page py-4">
-          <h2 className="mb-6 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Attacks</h2>
+          <h2 className="mb-2 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Attacks</h2>
+          <p className="mb-6 text-sm text-[var(--ink-dim)]">Equipped weapons appear here and follow your scores and proficiency. Untick Auto on a row to type your own numbers.</p>
           {(state.attacks || []).map((attack, index) => ({ attack, index })).map(({ attack, index }) => (
             <AttackRow
               key={index}
@@ -828,10 +901,24 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                 damage: attack?.damage || "",
                 range: attack?.range || "",
               }}
+              auto={srdEquipment(attack?.name || "")?.kind === "weapon" ? attack?.override !== true : null}
+              tip={weaponTip(attack?.name || "")}
               isOwner={isOwner}
               onChange={(next) => patch((d) => {
                 d.attacks = d.attacks || [];
-                d.attacks[index] = next;
+                const previous = d.attacks[index];
+                const typedNumbers = previous && (next.bonus !== previous.bonus || next.damage !== previous.damage);
+                const renamed = previous && next.name !== previous.name;
+                d.attacks[index] = {
+                  ...previous,
+                  ...next,
+                  ...(typedNumbers ? { override: true } : {}),
+                  ...(renamed ? { fromGear: false } : {}),
+                };
+              })}
+              onAuto={(on) => patch((d) => {
+                const row = d.attacks?.[index];
+                if (row) row.override = !on;
               })}
               onRemove={() => patch((d) => { d.attacks = d.attacks || []; d.attacks.splice(index, 1); })}
               onHit={() => dice.current?.rollD20(parseModifier(attack?.bonus || "+0"), (attack?.name || "Attack") + " — to hit")}
@@ -848,7 +935,30 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
         {page === "spells" ? (
         <section id="spells" className="book-page py-4">
-          <h2 className="mb-6 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Spells & Slots</h2>
+          <h2 className="mb-2 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Spells & Slots</h2>
+          {live.spellAbility ? (
+            <p className="mb-4 flex flex-wrap gap-x-5 gap-y-1 font-[family-name:var(--font-mono)] text-sm text-[var(--ink-dim)]">
+              <span>Spellcasting {ABILITY_LABEL[live.spellAbility]}</span>
+              <span>Spell attack <b className="text-[var(--gold)]">{live.spellAttack}</b></span>
+              <span>Save DC <b className="text-[var(--gold)]">{live.spellSaveDc}</b></span>
+              {live.spellAttack ? (
+                <button type="button" className="btn btn-compact" onClick={() => dice.current?.rollD20(parseModifier(live.spellAttack || "+0"), "Spell attack")}>
+                  Roll spell attack
+                </button>
+              ) : null}
+            </p>
+          ) : null}
+          {live.slotTotals && isOwner ? (
+            <label className="mb-3 block text-[0.7rem] text-[var(--ink-dim)]">
+              <input
+                type="checkbox"
+                className="mr-1"
+                checked={state.vitals.slotsOverride !== true}
+                onChange={(e) => patch((d) => { d.vitals.slotsOverride = !e.target.checked; })}
+              />
+              Slot totals follow the class table for level {live.level}
+            </label>
+          ) : null}
           {slots.map((tier, tierIdx) => (
             <div key={tier.level} className="flex flex-wrap items-center gap-2 mb-2 font-[family-name:var(--font-cinzel)] text-xs uppercase tracking-[0.08em] text-[var(--gold-dim)]">
               <span>{ordinal(tier.level)} Level</span>
@@ -870,14 +980,14 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               ))}
               {isOwner ? (
                 <>
-                  <button type="button" className="btn text-[0.6rem] py-0.5" onClick={() => patch((d) => { const t = (d.slots as typeof slots)[tierIdx]; if (t.total > 0) { t.total--; t.used = Math.min(t.used, t.total); } })}>
+                  <button type="button" className="btn text-[0.6rem] py-0.5" onClick={() => patch((d) => { const t = (d.slots as typeof slots)[tierIdx]; d.vitals.slotsOverride = true; if (t.total > 0) { t.total--; t.used = Math.min(t.used, t.total); } })}>
                     −slot
                   </button>
-                  <button type="button" className="btn text-[0.6rem] py-0.5" onClick={() => patch((d) => { (d.slots as typeof slots)[tierIdx].total++; })}>
+                  <button type="button" className="btn text-[0.6rem] py-0.5" onClick={() => patch((d) => { d.vitals.slotsOverride = true; (d.slots as typeof slots)[tierIdx].total++; })}>
                     +slot
                   </button>
                   {slots.length > 1 ? (
-                    <button type="button" className="btn text-[0.6rem] py-0.5" onClick={() => patch((d) => { (d.slots as typeof slots).splice(tierIdx, 1); })}>
+                    <button type="button" className="btn text-[0.6rem] py-0.5" onClick={() => patch((d) => { d.vitals.slotsOverride = true; (d.slots as typeof slots).splice(tierIdx, 1); })}>
                       remove tier
                     </button>
                   ) : null}
@@ -891,6 +1001,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               className="btn w-full border-dashed mt-2"
               onClick={() =>
                 patch((d) => {
+                  d.vitals.slotsOverride = true;
                   const current = d.slots as typeof slots;
                   const nextLevel = current.length ? Math.max(...current.map((t) => t.level)) + 1 : 1;
                   current.push({ level: nextLevel, total: 0, used: 0 });
@@ -904,12 +1015,11 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           <SpellGrid
             items={state.cantrips}
             isOwner={isOwner}
-            onChange={(i, field, value) => patch((d) => {
-              const card = d.cantrips[i];
-              if (!card) return;
-              if (field === "level") card.level = Math.max(0, Math.floor(Number(value) || 0));
-              else if (field === "name" || field === "tag" || field === "info" || field === "bonus" || field === "damage") card[field] = value;
-            })}
+            tipFor={spellTip}
+            placeholderFor={spellPlaceholder}
+            autoFor={spellAuto}
+            onAuto={(i, on) => patch((d) => { const card = d.cantrips[i]; if (card) card.override = !on; })}
+            onChange={(i, field, value) => patch((d) => { editSpellCard(d.cantrips[i], field, value); })}
             onRemove={(i) => patch((d) => { d.cantrips.splice(i, 1); })}
             onHit={(i) => {
               const spell = state.cantrips[i];
@@ -931,12 +1041,11 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           <SpellGrid
             items={state.prepared}
             isOwner={isOwner}
-            onChange={(i, field, value) => patch((d) => {
-              const card = d.prepared[i];
-              if (!card) return;
-              if (field === "level") card.level = Math.max(0, Math.floor(Number(value) || 0));
-              else if (field === "name" || field === "tag" || field === "info" || field === "bonus" || field === "damage") card[field] = value;
-            })}
+            tipFor={spellTip}
+            placeholderFor={spellPlaceholder}
+            autoFor={spellAuto}
+            onAuto={(i, on) => patch((d) => { const card = d.prepared[i]; if (card) card.override = !on; })}
+            onChange={(i, field, value) => patch((d) => { editSpellCard(d.prepared[i], field, value); })}
             onRemove={(i) => patch((d) => { d.prepared.splice(i, 1); })}
             onHit={(i) => {
               const spell = state.prepared[i];
@@ -1043,43 +1152,140 @@ function Vital({
   value,
   onChange,
   disabled,
+  auto,
+  autoTitle,
+  onAuto,
 }: {
   label: string;
   value: number;
   onChange: (n: number) => void;
   disabled: boolean;
+  /** Undefined when the value has no formula. */
+  auto?: boolean;
+  autoTitle?: string;
+  onAuto?: (on: boolean) => void;
 }) {
   return (
-    <div className="combat-cell">
+    <div className="combat-cell" title={auto ? autoTitle : undefined}>
       <CaretInput
         className="font-[family-name:var(--font-mono)] text-center ghost-input w-14 text-[1.6rem]"
         type="text"
         inputMode="numeric"
-        disabled={disabled}
+        disabled={disabled || auto === true}
         aria-label={label}
         value={value}
         onValue={(raw) => onChange(Number(raw) || 0)}
       />
       <div className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]">{label}</div>
+      {auto !== undefined && onAuto ? (
+        <label className="auto-toggle" title={autoTitle}>
+          <input type="checkbox" className="mr-1" checked={auto} onChange={(e) => onAuto(e.target.checked)} />
+          Auto
+        </label>
+      ) : null}
     </div>
   );
 }
 
+function PlayRow({
+  live,
+  onHp,
+  onSpend,
+  onShortRest,
+  onLongRest,
+}: {
+  live: DerivedCombat;
+  onHp: (amount: number) => void;
+  onSpend: (name: string, delta: number) => void;
+  onShortRest: () => void;
+  onLongRest: () => void;
+}) {
+  const [amount, setAmount] = useState("");
+  const value = Math.max(0, Math.floor(Number(amount) || 0));
+  function apply(sign: 1 | -1) {
+    if (value <= 0) return;
+    onHp(sign * value);
+    setAmount("");
+  }
+  return (
+    <div className="play-row">
+      <span className="inline-flex items-center gap-1">
+        <input
+          className="w-12 text-center ghost-input border-b border-dotted border-[var(--hairline)] font-[family-name:var(--font-mono)]"
+          type="text"
+          inputMode="numeric"
+          aria-label="Hit points to apply"
+          placeholder="HP"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value.replace(/[^\d]/g, ""))}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") apply(-1);
+          }}
+        />
+        <button type="button" className="btn btn-compact" disabled={value <= 0} onClick={() => apply(-1)} title="Temporary hit points are spent first">
+          Damage
+        </button>
+        <button type="button" className="btn btn-compact" disabled={value <= 0} onClick={() => apply(1)} title="Healing stops at your maximum">
+          Heal
+        </button>
+      </span>
+      {live.resources.map((counter) => (
+        <span key={counter.name} className="counter">
+          {counter.name}
+          {Array.from({ length: counter.max }).map((_, i) => {
+            const spent = i < counter.used;
+            return (
+              <button
+                key={i}
+                type="button"
+                className={`w-3 h-3 rounded-full border-[1.5px] border-[var(--gold)] ${spent ? "bg-transparent" : "bg-[var(--gold)]"}`}
+                aria-label={`${counter.name} ${i + 1} ${spent ? "spent" : "available"}`}
+                onClick={() => onSpend(counter.name, spent ? -1 : 1)}
+              />
+            );
+          })}
+        </span>
+      ))}
+      <button type="button" className="btn btn-compact" onClick={onShortRest} title="Pact slots, Focus Points, and one use of Rage, Channel Divinity, Wild Shape, or Second Wind">
+        Short rest
+      </button>
+      <button type="button" className="btn btn-compact" onClick={onLongRest}>
+        Long rest
+      </button>
+    </div>
+  );
+}
+
+function weaponTip(name: string): RulesTipContent | null {
+  const entry = srdEquipment(name);
+  if (!entry || entry.kind !== "weapon") return null;
+  const facts = [`${entry.category} ${entry.range.toLowerCase()} weapon`, entry.damage, entry.properties, entry.mastery ? `Mastery: ${entry.mastery}` : ""].filter(Boolean);
+  return { title: entry.name, facts, body: entry.description || "" };
+}
+
 function AttackRow({
   attack,
+  auto,
+  tip,
   isOwner,
   onChange,
+  onAuto,
   onRemove,
   onHit,
   onDmg,
 }: {
   attack: Attack;
+  /** Null when the row is not an SRD weapon, so there is no formula to follow. */
+  auto: boolean | null;
+  tip: RulesTipContent | null;
   isOwner: boolean;
   onChange: (a: Attack) => void;
+  onAuto: (on: boolean) => void;
   onRemove: () => void;
   onHit: () => void;
   onDmg: () => void;
 }) {
+  const locked = !isOwner || auto === true;
   return (
     <div className="surface p-4 mb-3 relative">
       {isOwner ? (
@@ -1087,15 +1293,24 @@ function AttackRow({
           ×
         </button>
       ) : null}
-      <AutocompleteInput
-        value={attack.name}
-        options={WEAPON_LIST}
-        className="ghost-input border-b border-dotted border-[var(--hairline)] w-[calc(100%-1.5rem)]"
-        onChange={(v) => onChange({ ...attack, name: v })}
-      />
+      <div className="flex items-center gap-2 w-[calc(100%-1.5rem)]">
+        <AutocompleteInput
+          value={attack.name}
+          options={WEAPON_LIST}
+          className="ghost-input border-b border-dotted border-[var(--hairline)] w-full"
+          onChange={(v) => onChange({ ...attack, name: v })}
+        />
+        <RulesTip content={tip} />
+      </div>
       <div className="flex flex-wrap items-center gap-2 mt-2">
-        <CaretInput className="w-12 text-center font-[family-name:var(--font-mono)] ghost-input" disabled={!isOwner} value={attack.bonus} onValue={(raw) => onChange({ ...attack, bonus: raw })} title="To-hit bonus" aria-label="Attack bonus" />
-        <CaretInput className="w-20 text-center font-[family-name:var(--font-mono)] ghost-input" disabled={!isOwner} value={attack.damage} onValue={(raw) => onChange({ ...attack, damage: raw })} title="Damage dice" aria-label="Attack damage" />
+        <CaretInput className="w-12 text-center font-[family-name:var(--font-mono)] ghost-input" disabled={locked} value={attack.bonus} onValue={(raw) => onChange({ ...attack, bonus: raw })} title="To-hit bonus" aria-label="Attack bonus" />
+        <CaretInput className="w-20 text-center font-[family-name:var(--font-mono)] ghost-input" disabled={locked} value={attack.damage} onValue={(raw) => onChange({ ...attack, damage: raw })} title="Damage dice" aria-label="Attack damage" />
+        {auto != null && isOwner ? (
+          <label className="text-[0.62rem] text-[var(--ink-dim)] whitespace-nowrap" title="To-hit and damage follow your ability scores and proficiency">
+            <input type="checkbox" className="mr-1" checked={auto} onChange={(e) => onAuto(e.target.checked)} />
+            Auto
+          </label>
+        ) : null}
         <CaretInput className="flex-1 min-w-[7rem] ghost-input border-b border-dotted border-[var(--hairline)] text-sm text-[var(--ink-dim)]" disabled={!isOwner} placeholder="Range / properties" value={attack.range || ""} onValue={(raw) => onChange({ ...attack, range: raw })} aria-label="Attack range" />
         <button type="button" className="btn btn-compact" onClick={onHit}>
           Hit
@@ -1108,9 +1323,24 @@ function AttackRow({
   );
 }
 
+/** Typing a to-hit or damage on a card turns its formula off, so the next edit does not overwrite it. */
+function editSpellCard(card: SpellCard | undefined, field: keyof SpellCard, value: string) {
+  if (!card) return;
+  if (field === "level") card.level = Math.max(0, Math.floor(Number(value) || 0));
+  else if (field === "name" || field === "tag" || field === "info") card[field] = value;
+  else if (field === "bonus" || field === "damage") {
+    card[field] = value;
+    card.override = true;
+  }
+}
+
 function SpellGrid({
   items,
   isOwner,
+  tipFor,
+  placeholderFor,
+  autoFor,
+  onAuto,
   onChange,
   onRemove,
   onHit,
@@ -1120,6 +1350,11 @@ function SpellGrid({
 }: {
   items: SpellCard[];
   isOwner: boolean;
+  tipFor: (card: SpellCard) => RulesTipContent | null;
+  placeholderFor: (card: SpellCard) => string;
+  /** Null when the spell has no known roll to follow. */
+  autoFor: (card: SpellCard) => boolean | null;
+  onAuto: (i: number, on: boolean) => void;
   onChange: (i: number, field: keyof SpellCard, value: string) => void;
   onRemove: (i: number) => void;
   onHit: (i: number) => void;
@@ -1129,20 +1364,26 @@ function SpellGrid({
 }) {
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3 mb-3">
-      {(Array.isArray(items) ? items : []).map((s, i) => (
+      {(Array.isArray(items) ? items : []).map((s, i) => {
+        const auto = autoFor(s);
+        const locked = !isOwner || auto === true;
+        return (
         <div key={i} className="surface p-3 relative">
           {isOwner ? (
             <button type="button" className="absolute top-1 right-2" onClick={() => onRemove(i)}>
               ×
             </button>
           ) : null}
-          <CaretInput
-            className="font-[family-name:var(--font-cinzel)] ghost-input w-[calc(100%-1.5rem)]"
-            disabled={!isOwner}
-            aria-label="Spell name"
-            value={s?.name ?? ""}
-            onValue={(raw) => onChange(i, "name", raw)}
-          />
+          <div className="flex items-center gap-2 w-[calc(100%-1.5rem)]">
+            <CaretInput
+              className="font-[family-name:var(--font-cinzel)] ghost-input w-full"
+              disabled={!isOwner}
+              aria-label="Spell name"
+              value={s?.name ?? ""}
+              onValue={(raw) => onChange(i, "name", raw)}
+            />
+            <RulesTip content={tipFor(s)} />
+          </div>
           <CaretInput
             className="font-[family-name:var(--font-mono)] text-[0.66rem] uppercase text-[var(--veil)] ghost-input w-full"
             disabled={!isOwner}
@@ -1154,7 +1395,7 @@ function SpellGrid({
             className="text-sm text-[var(--ink-dim)] mt-1 ghost-input w-full"
             disabled={!isOwner}
             aria-label="Spell notes"
-            placeholder="Cast time · range · duration"
+            placeholder={placeholderFor(s)}
             value={s?.info ?? ""}
             onValue={(raw) => onChange(i, "info", raw)}
           />
@@ -1171,7 +1412,7 @@ function SpellGrid({
             />
             <CaretInput
               className="w-12 text-center font-[family-name:var(--font-mono)] ghost-input"
-              disabled={!isOwner}
+              disabled={locked}
               aria-label="Spell to-hit"
               title="To-hit bonus"
               value={s?.bonus ?? ""}
@@ -1179,12 +1420,18 @@ function SpellGrid({
             />
             <CaretInput
               className="w-16 text-center font-[family-name:var(--font-mono)] ghost-input"
-              disabled={!isOwner}
+              disabled={locked}
               aria-label="Spell damage"
-              title="Damage dice"
+              title={(s?.level || 0) === 0 ? "Damage dice. Cantrips add a die at levels 5, 11, and 17." : "Damage dice"}
               value={s?.damage ?? ""}
               onValue={(raw) => onChange(i, "damage", raw)}
             />
+            {auto != null && isOwner ? (
+              <label className="text-[0.62rem] text-[var(--ink-dim)] whitespace-nowrap" title="To-hit and damage follow your spellcasting ability, proficiency, and level">
+                <input type="checkbox" className="mr-1" checked={auto} onChange={(e) => onAuto(i, e.target.checked)} />
+                Auto
+              </label>
+            ) : null}
             <button type="button" className="btn btn-compact" onClick={() => onHit(i)}>
               Hit
             </button>
@@ -1203,7 +1450,8 @@ function SpellGrid({
             </button>
           ) : null}
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

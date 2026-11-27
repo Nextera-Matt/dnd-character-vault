@@ -594,6 +594,44 @@ export function unarmoredDefenseAc(
   return null;
 }
 
+/**
+ * Worn armor plus Dexterity (capped where the armor says so) and a shield.
+ * Without armor: Unarmored Defense, Draconic Resilience, or 10 + Dexterity.
+ */
+export function formulaArmorClass(
+  classId: string,
+  abilities: { key: string; score: number }[],
+  gear: unknown,
+  subclass = "",
+): number {
+  const dex = mod(abilityScore(abilities, "DEX"));
+  const worn = wornPieces(gear);
+  const shield = worn.shield ? 2 : 0;
+  if (worn.armor) {
+    const row = equipmentByName.get(worn.armor.toLowerCase());
+    const base = row?.ac ? armorClassFromText(row.ac, dex) : null;
+    if (base != null) return base + shield;
+  }
+  const unarmored = unarmoredDefenseAc(classId, abilities, gear);
+  if (unarmored != null) return unarmored;
+  if (classId === "sorcerer" && /draconic/i.test(subclass)) return 10 + dex + mod(abilityScore(abilities, "CHA")) + shield;
+  return 10 + dex + shield;
+}
+
+/** SRD weapons marked equipped in the bag, in bag order, without repeats. */
+export function equippedWeaponNames(gear: unknown): string[] {
+  const names: string[] = [];
+  for (const entry of Array.isArray(gear) ? gear : []) {
+    const row = namedGear(entry);
+    if (!row?.equipped) continue;
+    const equip = equipmentByName.get(row.name.toLowerCase());
+    if (equip?.kind !== "weapon" || !equip.name) continue;
+    if (names.some((name) => name.toLowerCase() === equip.name?.toLowerCase())) continue;
+    names.push(equip.name);
+  }
+  return names;
+}
+
 /** At the end of creation, worn armor replaces the blank 10. Otherwise Unarmored Defense does. */
 export function applyCreationArmorClass(draft: ArmorSheet): void {
   if (!draft.abilities) return;
