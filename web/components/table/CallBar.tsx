@@ -856,7 +856,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
         </div>
       </div>
       {showStrip ? (
-        <div className="flex flex-wrap gap-2 px-3 pb-2">
+        <div className="fixed bottom-3 left-3 z-30 flex gap-2">
           {cameraOn ? (
             <figure className="relative">
               <video
