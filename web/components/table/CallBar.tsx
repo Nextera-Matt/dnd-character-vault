@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api } from "@/lib/api";
+import { useLocalMusic } from "@/components/table/useLocalMusic";
 
 type PeerInfo = {
   userId: number;
   displayName: string;
   muted?: boolean;
   camera?: boolean;
+  musicTitle?: string | null;
 };
 
 type Signal = {
@@ -22,6 +24,7 @@ type Quality = "low" | "balanced" | "high";
 type Props = {
   sessionId: string;
   meId: number;
+  isGm?: boolean;
   children?: ReactNode;
 };
 
@@ -29,6 +32,8 @@ const QUALITY_KEY = "dnd-call-quality";
 const AUDIO_KEY = "dnd-call-audio";
 const VIDEO_KEY = "dnd-call-video";
 const MIRROR_KEY = "dnd-call-mirror";
+const MUSIC_VOLUME_KEY = "dnd-call-music";
+const MUSIC_BITRATE = 128_000;
 
 const PRESETS: Record<Quality, { width: number; height: number; frameRate: number; maxBitrate: number; audioBitrate: number }> = {
   low: { width: 320, height: 180, frameRate: 10, maxBitrate: 180_000, audioBitrate: 24_000 },
@@ -36,7 +41,7 @@ const PRESETS: Record<Quality, { width: number; height: number; frameRate: numbe
   high: { width: 1280, height: 720, frameRate: 30, maxBitrate: 1_600_000, audioBitrate: 64_000 },
 };
 
-export function CallBar({ sessionId, meId, children }: Props) {
+export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   const [joined, setJoined] = useState(false);
   const [muted, setMuted] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
@@ -49,6 +54,14 @@ export function CallBar({ sessionId, meId, children }: Props) {
   const [mirror, setMirror] = useState(true);
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
   const [cams, setCams] = useState<MediaDeviceInfo[]>([]);
+  const [musicVolume, setMusicVolume] = useState(0.7);
+  const [musicOn, setMusicOn] = useState<Record<number, boolean>>({});
+  const onMusicActive = useRef<(active: boolean) => void>(() => undefined);
+  const onMusicTitle = useRef<(title: string | null) => void>(() => undefined);
+  const music = useLocalMusic({
+    onActive: (active) => onMusicActive.current(active),
+    onTitle: (title) => onMusicTitle.current(title),
+  });
   const iceRef = useRef<RTCIceServer[]>([]);
   const localRef = useRef<MediaStream | null>(null);
   const pcs = useRef(new Map<number, RTCPeerConnection>());
@@ -56,12 +69,21 @@ export function CallBar({ sessionId, meId, children }: Props) {
   const remoteAudio = useRef(new Map<number, HTMLAudioElement | null>());
   const remoteVideo = useRef(new Map<number, HTMLVideoElement | null>());
   const remoteStreams = useRef(new Map<number, MediaStream>());
+  const musicAudio = useRef(new Map<number, HTMLAudioElement | null>());
+  const musicStreams = useRef(new Map<number, MediaStream>());
+  const musicStreamRef = useRef<MediaStream | null>(null);
+  const musicTrackId = useRef<string | null>(null);
+  const musicVolumeRef = useRef(0.7);
+  const analysed = useRef(new Set<number>());
+  const joinedRef = useRef(false);
   const localPreview = useRef<HTMLVideoElement>(null);
   const [remoteVideoOn, setRemoteVideoOn] = useState<Record<number, boolean>>({});
   const meIdRef = useRef(meId);
   const qualityRef = useRef<Quality>("balanced");
   meIdRef.current = meId;
   qualityRef.current = quality;
+  joinedRef.current = joined;
+  musicVolumeRef.current = musicVolume;
 
   useEffect(() => {
     const storedQuality = localStorage.getItem(QUALITY_KEY);
@@ -71,6 +93,11 @@ export function CallBar({ sessionId, meId, children }: Props) {
     setAudioId(localStorage.getItem(AUDIO_KEY) || "");
     setVideoId(localStorage.getItem(VIDEO_KEY) || "");
     setMirror(localStorage.getItem(MIRROR_KEY) !== "0");
+    const storedMusic = localStorage.getItem(MUSIC_VOLUME_KEY);
+    if (storedMusic !== null) {
+      const value = Number(storedMusic);
+      if (Number.isFinite(value)) setMusicVolume(Math.min(1, Math.max(0, value)));
+    }
   }, []);
 
   function playRemote(userId: number, stream: MediaStream) {
@@ -87,6 +114,8 @@ export function CallBar({ sessionId, meId, children }: Props) {
     if (pc) pc.close();
     pcs.current.delete(userId);
     makingOffer.current.delete(userId);
+    analysed.current.delete(userId);
+    clearMusic(userId);
   }
 
   async function sendSignal(toUserId: number, body: { description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }) {
@@ -109,7 +138,7 @@ export function CallBar({ sessionId, meId, children }: Props) {
           encoding.maxFramerate = preset.frameRate;
           params.degradationPreference = level === "low" ? "maintain-framerate" : "balanced";
         } else {
-          encoding.maxBitrate = preset.audioBitrate;
+          encoding.maxBitrate = sender.track.contentHint === "music" || sender.track.id === musicTrackId.current ? MUSIC_BITRATE : preset.audioBitrate;
         }
         try {
           await sender.setParameters(params);
@@ -154,6 +183,9 @@ export function CallBar({ sessionId, meId, children }: Props) {
     const pc = new RTCPeerConnection({ iceServers: iceRef.current });
     pcs.current.set(userId, pc);
     for (const track of stream.getTracks()) pc.addTrack(track, stream);
+    const musicMedia = musicStreamRef.current;
+    const musicTrack = musicMedia?.getAudioTracks()[0];
+    if (musicMedia && musicTrack && musicTrack.readyState === "live") pc.addTrack(musicTrack, musicMedia);
     pc.onnegotiationneeded = () => {
       void (async () => {
         try {
@@ -174,12 +206,60 @@ export function CallBar({ sessionId, meId, children }: Props) {
     pc.ontrack = (ev) => {
       const remote = ev.streams[0];
       if (!remote) return;
+      if (ev.track.kind === "audio" && incomingMusic(pc, ev.transceiver)) {
+        listenForMusic(userId, remote, ev.track);
+        return;
+      }
       playRemote(userId, remote);
+      if (ev.track.kind === "audio") listenForVoice(userId, remote);
       const hasVideo = remote.getVideoTracks().some((track) => track.readyState === "live");
       if (hasVideo) setRemoteVideoOn((prev) => ({ ...prev, [userId]: true }));
-      attachAnalyser(userId, remote);
     };
     return pc;
+  }
+
+  // The microphone is the first audio transceiver. A later live audio track is the GM's music.
+  function incomingMusic(pc: RTCPeerConnection, transceiver: RTCRtpTransceiver): boolean {
+    if (transceiver.direction === "sendonly" || transceiver.currentDirection === "sendonly") return false;
+    const audio = pc.getTransceivers().filter((item) => item.receiver.track.kind === "audio");
+    return audio.indexOf(transceiver) > 0;
+  }
+
+  function listenForVoice(userId: number, stream: MediaStream) {
+    if (analysed.current.has(userId)) return;
+    analysed.current.add(userId);
+    attachAnalyser(userId, stream);
+  }
+
+  function listenForMusic(userId: number, stream: MediaStream, track: MediaStreamTrack) {
+    const start = () => {
+      if (track.readyState === "ended" || track.muted) return;
+      musicStreams.current.set(userId, stream);
+      setMusicOn((prev) => (prev[userId] ? prev : { ...prev, [userId]: true }));
+      const node = musicAudio.current.get(userId);
+      if (node && node.srcObject !== stream) {
+        node.srcObject = stream;
+        node.volume = musicVolumeRef.current;
+        void node.play().catch(() => undefined);
+      }
+    };
+    track.addEventListener("unmute", start);
+    track.addEventListener("ended", () => clearMusic(userId, stream));
+    start();
+  }
+
+  function clearMusic(userId: number, stream?: MediaStream) {
+    if (stream && musicStreams.current.get(userId) !== stream) return;
+    if (!musicStreams.current.has(userId)) return;
+    musicStreams.current.delete(userId);
+    const node = musicAudio.current.get(userId);
+    if (node) node.srcObject = null;
+    setMusicOn((prev) => {
+      if (!prev[userId]) return prev;
+      const next = { ...prev };
+      delete next[userId];
+      return next;
+    });
   }
 
   async function onSignal(signal: Signal) {
@@ -237,6 +317,26 @@ export function CallBar({ sessionId, meId, children }: Props) {
     return () => source.close();
   }, [sessionId]);
 
+  const stopMusic = useRef(music.stop);
+  stopMusic.current = music.stop;
+  useEffect(() => {
+    if (!isGm) stopMusic.current();
+  }, [isGm]);
+  useEffect(() => {
+    const endingSession = sessionId;
+    return () => {
+      const wasPlaying = stopMusic.current({ silent: true });
+      if (!wasPlaying) return;
+      void api(`/api/sessions/${endingSession}/call/state`, {
+        method: "PATCH",
+        body: JSON.stringify({ musicTitle: null }),
+      }).catch((err: unknown) => {
+        if (err instanceof ApiError && (err.status === 400 || err.status === 403)) return;
+        console.error("Could not clear the music title", err);
+      });
+    };
+  }, [sessionId]);
+
   async function listDevices() {
     let listed = await navigator.mediaDevices.enumerateDevices();
     const unnamed = listed.some((device) => (device.kind === "audioinput" || device.kind === "videoinput") && !device.label);
@@ -276,7 +376,7 @@ export function CallBar({ sessionId, meId, children }: Props) {
     }
     stream.addTrack(track);
     for (const pc of pcs.current.values()) {
-      const sender = pc.getSenders().find((item) => item.track?.kind === kind);
+      const sender = pc.getSenders().find((item) => item.track?.kind === kind && item.track.contentHint !== "music" && item.track.id !== musicTrackId.current);
       if (sender) await sender.replaceTrack(track);
       else pc.addTrack(track, stream);
     }
@@ -306,6 +406,7 @@ export function CallBar({ sessionId, meId, children }: Props) {
   }
 
   async function leave() {
+    music.stop({ silent: true });
     for (const id of [...pcs.current.keys()]) closePeer(id);
     for (const track of localRef.current?.getTracks() ?? []) track.stop();
     localRef.current = null;
@@ -458,6 +559,63 @@ export function CallBar({ sessionId, meId, children }: Props) {
   const withVideo = peers.filter((peer) => peer.camera || remoteVideoOn[peer.userId]);
   const voiceOnly = peers.filter((peer) => !withVideo.some((item) => item.userId === peer.userId));
   const showStrip = cameraOn || withVideo.length > 0;
+  const musicTitles = peers.flatMap((peer) => (peer.musicTitle ? [peer.musicTitle] : []));
+  const hearingMusic = musicTitles.length > 0 || Object.values(musicOn).some(Boolean);
+
+  onMusicActive.current = (active) => {
+    if (!active) {
+      for (const pc of pcs.current.values()) {
+        for (const sender of [...pc.getSenders()]) {
+          if (sender.track?.contentHint === "music" || sender.track?.id === musicTrackId.current) pc.removeTrack(sender);
+        }
+      }
+      musicStreamRef.current = null;
+      musicTrackId.current = null;
+      return;
+    }
+    const stream = music.stream();
+    const track = stream?.getAudioTracks()[0];
+    if (!stream || !track) return;
+    musicStreamRef.current = stream;
+    musicTrackId.current = track.id;
+    for (const pc of pcs.current.values()) {
+      const already = pc.getSenders().some((sender) => sender.track?.id === track.id);
+      if (!already) pc.addTrack(track, stream);
+    }
+    void tuneSenders(qualityRef.current);
+  };
+
+  onMusicTitle.current = (title) => {
+    if (!joinedRef.current) return;
+    void api(`/api/sessions/${sessionId}/call/state`, {
+      method: "PATCH",
+      body: JSON.stringify({ musicTitle: title }),
+    }).catch((err: unknown) => console.error("Could not update the music title", err));
+  };
+
+  function chooseMusicVolume(next: number) {
+    const value = Math.min(1, Math.max(0, next));
+    musicVolumeRef.current = value;
+    setMusicVolume(value);
+    localStorage.setItem(MUSIC_VOLUME_KEY, String(value));
+    for (const node of musicAudio.current.values()) {
+      if (node) node.volume = value;
+    }
+  }
+
+  function playFiles(list: File[]) {
+    setError("");
+    void music.load(list).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Could not play that file.");
+    });
+  }
+
+  function runMusic(action: () => Promise<void>) {
+    setError("");
+    void action().catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Could not play that file.");
+    });
+  }
 
   return (
     <div>
@@ -522,6 +680,78 @@ export function CallBar({ sessionId, meId, children }: Props) {
           </details>
           {joined ? (
             <>
+              {isGm ? (
+                <details className="relative">
+                  <summary className="btn">{music.title && !music.paused ? "Music on" : "Music"}</summary>
+                  <div className="menu-panel w-72">
+                    <label className="block px-1 text-sm">
+                      Files on this device
+                      <input
+                        className="mt-1 block w-full text-sm"
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac,.webm"
+                        multiple
+                        onChange={(event) => {
+                          const picked = [...(event.target.files ?? [])];
+                          event.target.value = "";
+                          if (picked.length > 0) playFiles(picked);
+                        }}
+                      />
+                    </label>
+                    {music.count > 0 ? (
+                      <>
+                        <p className="px-1 text-sm">
+                          {music.title}
+                          {music.paused ? " · paused" : ""}
+                        </p>
+                        <div className="flex flex-wrap gap-1">
+                          <button type="button" className="btn" onClick={() => runMusic(() => music.previous())}>
+                            Prev
+                          </button>
+                          <button type="button" className="btn" onClick={() => runMusic(() => music.toggle())}>
+                            {music.paused ? "Play" : "Pause"}
+                          </button>
+                          <button type="button" className="btn" onClick={() => runMusic(() => music.next())}>
+                            Next
+                          </button>
+                          <button type="button" className="btn" onClick={() => music.stop()}>
+                            Stop
+                          </button>
+                        </div>
+                        <label className="block px-1 text-sm">
+                          Your volume
+                          <input
+                            className="mt-1 w-full"
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={Math.round(music.localVolume * 100)}
+                            aria-label="Your music volume"
+                            onChange={(event) => music.setLocalVolume(Number(event.target.value) / 100)}
+                          />
+                        </label>
+                      </>
+                    ) : (
+                      <p className="px-1 text-sm text-[var(--ink-dim)]">The list repeats until you stop it. Players in the call hear it.</p>
+                    )}
+                    <p className="px-1 text-sm text-[var(--ink-dim)]">Your volume is only for you. Headphones keep it out of the microphone.</p>
+                  </div>
+                </details>
+              ) : null}
+              {hearingMusic ? (
+                <label className="flex items-center gap-2 text-sm text-[var(--ink-dim)]">
+                  <span className="max-w-[10rem] truncate">{musicTitles.length > 0 ? `Music · ${musicTitles.join(", ")}` : "Music"}</span>
+                  <input
+                    className="w-24"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(musicVolume * 100)}
+                    aria-label="Music volume"
+                    onChange={(event) => chooseMusicVolume(Number(event.target.value) / 100)}
+                  />
+                </label>
+              ) : null}
               <button type="button" className="btn" onClick={() => void toggleMute()}>
                 {muted ? "Unmute" : "Mute"}
               </button>
@@ -541,6 +771,21 @@ export function CallBar({ sessionId, meId, children }: Props) {
                       node.srcObject = stream;
                       void node.play().catch(() => undefined);
                     }
+                  }}
+                  autoPlay
+                  className="absolute h-px w-px"
+                />
+              ))}
+              {peers.map((peer) => (
+                <audio
+                  key={`music-${peer.userId}`}
+                  ref={(node) => {
+                    musicAudio.current.set(peer.userId, node);
+                    const stream = musicStreams.current.get(peer.userId);
+                    if (!node || !stream || node.srcObject === stream) return;
+                    node.srcObject = stream;
+                    node.volume = musicVolumeRef.current;
+                    void node.play().catch(() => undefined);
                   }}
                   autoPlay
                   className="absolute h-px w-px"
@@ -629,5 +874,6 @@ function readPeer(ev: Event): PeerInfo | null {
     displayName: typeof peer.displayName === "string" ? peer.displayName : "Player",
     muted: Boolean(peer.muted),
     camera: Boolean(peer.camera),
+    ...(typeof peer.musicTitle === "string" || peer.musicTitle === null ? { musicTitle: peer.musicTitle || null } : {}),
   };
 }

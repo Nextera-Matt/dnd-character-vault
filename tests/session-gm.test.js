@@ -304,3 +304,53 @@ test('only a GM rolls in secret; players cannot list a hidden roll until a GM re
   const after = await call(player, 'GET', `/api/sessions/${sessionId}/rolls`);
   assert.equal(after.body.rolls.find((r) => r.id === secretId).total, 14);
 });
+
+test('a GM can name call music, a player cannot, and rejoining clears the name', async () => {
+  const { gm, player, sessionId, inviteCode } = await table();
+  const outsider = await newUser('Outside');
+  await call(outsider, 'POST', '/api/join-session', { inviteCode });
+  assert.equal((await call(outsider, 'PATCH', `/api/sessions/${sessionId}/call/state`, { musicTitle: 'Too soon' })).status, 400);
+
+  for (const user of [gm, player]) {
+    const joined = await call(user, 'POST', `/api/sessions/${sessionId}/call/join`, {});
+    assert.equal(joined.status, 200);
+    assert.equal(joined.body.peers.find((peer) => peer.userId === user.id).musicTitle, null);
+  }
+
+  const playerStream = await listen(player, sessionId);
+  try {
+    const named = await call(gm, 'PATCH', `/api/sessions/${sessionId}/call/state`, {
+      musicTitle: `<b>Tavern</b>\n theme ${'x'.repeat(130)}`,
+    });
+    assert.equal(named.status, 200);
+    assert.equal(named.body.peer.musicTitle, `Tavern theme ${'x'.repeat(107)}`);
+    const announced = await playerStream.waitFor(
+      (e) => e.type === 'call-state' && e.peer.userId === gm.id && e.peer.musicTitle === named.body.peer.musicTitle,
+      'music title',
+    );
+    assert.equal(announced.peer.musicTitle.startsWith('Tavern theme'), true);
+
+    const denied = await call(player, 'PATCH', `/api/sessions/${sessionId}/call/state`, { musicTitle: 'Nope' });
+    assert.equal(denied.status, 403);
+    const kept = await call(gm, 'PATCH', `/api/sessions/${sessionId}/call/state`, { muted: true });
+    assert.equal(kept.status, 200);
+    assert.equal(kept.body.peer.muted, true);
+    assert.equal(kept.body.peer.musicTitle, named.body.peer.musicTitle);
+
+    assert.equal((await call(gm, 'PATCH', `/api/sessions/${sessionId}/call/state`, { musicTitle: 4 })).status, 400);
+    const blank = await call(gm, 'PATCH', `/api/sessions/${sessionId}/call/state`, { musicTitle: '   ' });
+    assert.equal(blank.status, 200);
+    assert.equal(blank.body.peer.musicTitle, null);
+    await playerStream.waitFor((e) => e.type === 'call-state' && e.peer.userId === gm.id && e.peer.musicTitle === null, 'music cleared');
+
+    const playerClearsOwn = await call(player, 'PATCH', `/api/sessions/${sessionId}/call/state`, { musicTitle: null });
+    assert.equal(playerClearsOwn.status, 200);
+    assert.equal(playerClearsOwn.body.peer.userId, player.id);
+
+    assert.equal((await call(gm, 'PATCH', `/api/sessions/${sessionId}/call/state`, { musicTitle: 'Cave' })).status, 200);
+    const rejoined = await call(gm, 'POST', `/api/sessions/${sessionId}/call/join`, {});
+    assert.equal(rejoined.body.peers.find((peer) => peer.userId === gm.id).musicTitle, null);
+  } finally {
+    playerStream.close();
+  }
+});

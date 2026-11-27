@@ -518,6 +518,14 @@ function optionalBool(body, key) {
   return { ok: true, present: true, value: body[key] };
 }
 
+function optionalMusicTitle(body) {
+  if (!hasOwn(body, 'musicTitle') || body.musicTitle === undefined) return { ok: true, present: false };
+  if (body.musicTitle === null) return { ok: true, present: true, value: null };
+  if (typeof body.musicTitle !== 'string') return { ok: false };
+  const title = plainText(body.musicTitle, 120);
+  return { ok: true, present: true, value: title || null };
+}
+
 function iceServersFor(userId) {
   const secret = process.env.TURN_SECRET;
   if (!secret) return [{ urls: 'stun:stun.l.google.com:19302' }];
@@ -1388,6 +1396,7 @@ function registerTableRoutes(app, deps) {
       displayName: req.user.display_name,
       muted: muted.present ? muted.value : (previous ? previous.muted : false),
       camera: camera.present ? camera.value : (previous ? previous.camera : false),
+      musicTitle: null,
     };
     room.set(req.user.id, peer);
     publish(session.id, { type: 'call-join', peer });
@@ -1507,10 +1516,17 @@ function registerTableRoutes(app, deps) {
     const body = req.body || {};
     const muted = optionalBool(body, 'muted');
     const camera = optionalBool(body, 'camera');
+    const musicTitle = optionalMusicTitle(body);
     if (!muted.ok || !camera.ok) return res.status(400).json({ error: 'muted and camera must be true or false.' });
-    if (!muted.present && !camera.present) return res.status(400).json({ error: 'Nothing to update.' });
+    if (!musicTitle.ok) return res.status(400).json({ error: 'musicTitle must be text.' });
+    if (!muted.present && !camera.present && !musicTitle.present) return res.status(400).json({ error: 'Nothing to update.' });
+    if (musicTitle.present && musicTitle.value && !isSessionAdmin(session.id, req.user.id)) {
+      logFailure('Call state failed', session.id, 'Only a GM can name the music.');
+      return res.status(403).json({ error: 'Only the session admin can do that.' });
+    }
     if (muted.present) peer.muted = muted.value;
     if (camera.present) peer.camera = camera.value;
+    if (musicTitle.present) peer.musicTitle = musicTitle.value;
     publish(session.id, { type: 'call-state', peer });
     res.json({ peer });
   });

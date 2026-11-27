@@ -880,9 +880,9 @@ function TableInner() {
   return (
     <div className="flex h-screen flex-col">
       <TopBar name={me?.displayName} isSiteAdmin={me?.isSiteAdmin} backHref={sessionId ? `/session/?id=${sessionId}` : "/vault/"} backLabel="Session" />
-      <div className="border-b border-[var(--hairline)]">
+      <div className="relative z-20 border-b border-[var(--hairline)]">
         {sessionId && me ? (
-          <CallBar sessionId={sessionId} meId={me.id}>
+          <CallBar sessionId={sessionId} meId={me.id} isGm={isAdmin}>
             <SceneBar scene={scene} scenes={scenes} isAdmin={isAdmin} toolLabel={visibleTools.find((item) => item.id === tool)?.label || ""} onOpen={(id) => void openScene(id)} />
           </CallBar>
         ) : (
