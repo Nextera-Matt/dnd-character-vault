@@ -53,27 +53,30 @@ type Camera = { x: number; y: number; scale: number };
 const MAP_SCALE_MIN = 0.2;
 const MAP_SCALE_MAX = 4;
 
+type MapSummary = { id: number; name: string; active: boolean; hasMap?: boolean };
+
 function SceneBar({
   scene,
   scenes,
   isAdmin,
   toolLabel,
-  onActivate,
+  onOpen,
 }: {
   scene: SceneRecord | null;
-  scenes: Array<{ id: number; name: string; active: boolean }>;
+  scenes: MapSummary[];
   isAdmin: boolean;
   toolLabel: string;
-  onActivate: (id: number) => void;
+  onOpen: (id: number) => void;
 }) {
   return (
     <div className="flex items-center gap-2">
       <strong>{scene?.name || "No map yet"}</strong>
-      {isAdmin ? (
-        <select className="theme-switch" value={scene?.id ?? ""} onChange={(event) => onActivate(Number(event.target.value))}>
+      {isAdmin && scenes.length > 0 ? (
+        <select className="theme-switch" value={scene?.id ?? ""} onChange={(event) => onOpen(Number(event.target.value))}>
           {scenes.map((item) => (
             <option key={item.id} value={item.id}>
               {item.name}
+              {item.active ? " · players" : ""}
             </option>
           ))}
         </select>
@@ -89,8 +92,11 @@ function TableInner() {
   const sessionId = params.get("id");
   const [me, setMe] = useState<MeUser | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [scenes, setScenes] = useState<Array<{ id: number; name: string; active: boolean }>>([]);
+  const [scenes, setScenes] = useState<MapSummary[]>([]);
   const [scene, setScene] = useState<SceneRecord | null>(null);
+  const [shownId, setShownId] = useState<number | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
+  const [uploading, setUploading] = useState(false);
   const [tokens, setTokens] = useState<TokenRecord[]>([]);
   const [walls, setWalls] = useState<WallRecord[]>([]);
   const [drawings, setDrawings] = useState<DrawingRecord[]>([]);
@@ -120,6 +126,7 @@ function TableInner() {
   const meRef = useRef<MeUser | null>(null);
   meRef.current = me;
   const sceneRef = useRef<SceneRecord | null>(null);
+  const viewingRef = useRef<number | null>(null);
   const tokensRef = useRef<TokenRecord[]>([]);
   const wallsRef = useRef<WallRecord[]>([]);
   const partyRef = useRef<SessionCharacter[]>([]);
@@ -134,18 +141,25 @@ function TableInner() {
 
   async function load() {
     if (!sessionId) return;
+    const sceneQuery = viewingRef.current ? `?scene=${viewingRef.current}` : "";
     const table = await api<{
       isAdmin: boolean;
-      scenes: Array<{ id: number; name: string; active: boolean }>;
+      scenes: MapSummary[];
       activeScene: Record<string, unknown> | null;
+      scene?: Record<string, unknown> | null;
       tokens: Array<Record<string, unknown>>;
       walls: WallRecord[];
       drawings: DrawingRecord[];
       fogReveals: FogRecord[];
-    }>(`/api/sessions/${sessionId}/table`);
+    }>(`/api/sessions/${sessionId}/table${sceneQuery}`);
     setIsAdmin(table.isAdmin);
+    adminRef.current = table.isAdmin;
     setScenes(table.scenes);
-    setScene(table.activeScene ? asScene(table.activeScene) : null);
+    const shown = table.activeScene ? asScene(table.activeScene) : null;
+    const board = table.scene ? asScene(table.scene) : shown;
+    setShownId(shown?.id ?? null);
+    setScene(board);
+    if (viewingRef.current && (!board || board.id !== viewingRef.current)) viewingRef.current = board?.id ?? null;
     setTokens((table.tokens || []).map(asToken));
     setWalls(table.walls || []);
     setDrawings(table.drawings || []);
@@ -188,10 +202,12 @@ function TableInner() {
         return null;
       }
     };
+    const forOpenMap = (sceneId: number) => sceneRef.current == null || sceneRef.current.id === sceneId;
     source.addEventListener("token", (ev) => {
       const message = read(ev);
       if (!message || typeof message.token !== "object" || !message.token) return;
       const token = asToken(message.token as Record<string, unknown>);
+      if (!forOpenMap(token.sceneId)) return;
       if (token.layer === "gm" && !adminRef.current) return;
       setTokens((prev) => {
         const exists = prev.some((item) => item.id === token.id);
@@ -208,7 +224,7 @@ function TableInner() {
     source.addEventListener("wall", (ev) => {
       const message = read(ev);
       const wall = message?.wall as WallRecord | undefined;
-      if (!wall) return;
+      if (!wall || !forOpenMap(wall.sceneId)) return;
       setWalls((prev) => (prev.some((item) => item.id === wall.id) ? prev.map((item) => (item.id === wall.id ? wall : item)) : [...prev, wall]));
     });
     source.addEventListener("wall-removed", (ev) => {
@@ -217,7 +233,7 @@ function TableInner() {
     });
     source.addEventListener("drawing", (ev) => {
       const drawing = read(ev)?.drawing as DrawingRecord | undefined;
-      if (!drawing) return;
+      if (!drawing || !forOpenMap(drawing.sceneId)) return;
       if (drawing.layer === "gm" && !adminRef.current) return;
       setDrawings((prev) => (prev.some((item) => item.id === drawing.id) ? prev : [...prev, drawing]));
     });
@@ -227,7 +243,7 @@ function TableInner() {
     });
     source.addEventListener("fog", (ev) => {
       const reveal = read(ev)?.fog as FogRecord | undefined;
-      if (!reveal) return;
+      if (!reveal || !forOpenMap(reveal.sceneId)) return;
       setFog((prev) => (prev.some((item) => item.id === reveal.id) ? prev : [...prev, reveal]));
     });
     source.addEventListener("fog-removed", (ev) => {
@@ -235,8 +251,9 @@ function TableInner() {
       setFog((prev) => prev.filter((item) => item.id !== id));
     });
     source.addEventListener("ping", (ev) => {
-      const ping = read(ev)?.ping as { x?: number; y?: number } | undefined;
+      const ping = read(ev)?.ping as { x?: number; y?: number; sceneId?: number } | undefined;
       if (!ping || typeof ping.x !== "number" || typeof ping.y !== "number") return;
+      if (typeof ping.sceneId === "number" && !forOpenMap(ping.sceneId)) return;
       pings.current.push({ x: ping.x, y: ping.y, until: performance.now() + 2500 });
     });
     source.addEventListener("scene", () => {
@@ -507,14 +524,26 @@ function TableInner() {
 
   async function createScene() {
     if (!sessionId) return;
-    const name = window.prompt("Scene name", "Map");
+    const name = window.prompt("Map name", "Map");
     if (!name) return;
-    await api(`/api/sessions/${sessionId}/scenes`, { method: "POST", body: JSON.stringify({ name }) });
+    const created = await api<{ scene: { id: number } }>(`/api/sessions/${sessionId}/scenes`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+    viewingRef.current = created.scene.id;
+    camera.current = { x: 40, y: 40, scale: 1 };
     await load();
+  }
+
+  function openScene(sceneId: number) {
+    if (sceneRef.current?.id !== sceneId) camera.current = { x: 40, y: 40, scale: 1 };
+    viewingRef.current = sceneId;
+    return load();
   }
 
   async function activate(sceneId: number) {
     if (!sessionId) return;
+    viewingRef.current = sceneId;
     await api(`/api/sessions/${sessionId}/scenes/${sceneId}`, {
       method: "PATCH",
       body: JSON.stringify({ active: true }),
@@ -522,12 +551,42 @@ function TableInner() {
     await load();
   }
 
+  async function saveMapName() {
+    if (!sessionId || !scene) return;
+    const name = nameDraft.trim();
+    if (!name || name === scene.name) {
+      setNameDraft(scene?.name ?? "");
+      return;
+    }
+    await api(`/api/sessions/${sessionId}/scenes/${scene.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    });
+    await load();
+  }
+
+  async function deleteScene() {
+    if (!sessionId || !scene) return;
+    if (!window.confirm(`Delete ${scene.name}? Tokens on this map are removed.`)) return;
+    const id = scene.id;
+    await api(`/api/sessions/${sessionId}/scenes/${id}`, { method: "DELETE" });
+    if (viewingRef.current === id) viewingRef.current = null;
+    camera.current = { x: 40, y: 40, scale: 1 };
+    await load();
+  }
+
   async function uploadMap(file: File) {
     if (!sessionId || !scene) return;
-    const body = new FormData();
-    body.set("map", file);
-    await api(`/api/sessions/${sessionId}/scenes/${scene.id}/map`, { method: "POST", body });
-    await load();
+    setUploading(true);
+    setError("");
+    try {
+      const body = new FormData();
+      body.set("map", file);
+      await api(`/api/sessions/${sessionId}/scenes/${scene.id}/map`, { method: "POST", body });
+      await load();
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function partyHp(character: SessionCharacter, sign: 1 | -1) {
@@ -654,7 +713,8 @@ function TableInner() {
 
   useEffect(() => {
     setGridDraft(scene ? String(scene.gridSize) : "");
-  }, [scene?.id, scene?.gridSize]);
+    setNameDraft(scene?.name ?? "");
+  }, [scene?.id, scene?.gridSize, scene?.name]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -759,11 +819,11 @@ function TableInner() {
       <div className="border-b border-[var(--hairline)]">
         {sessionId && me ? (
           <CallBar sessionId={sessionId} meId={me.id}>
-            <SceneBar scene={scene} scenes={scenes} isAdmin={isAdmin} toolLabel={visibleTools.find((item) => item.id === tool)?.label || ""} onActivate={(id) => void activate(id)} />
+            <SceneBar scene={scene} scenes={scenes} isAdmin={isAdmin} toolLabel={visibleTools.find((item) => item.id === tool)?.label || ""} onOpen={(id) => void openScene(id)} />
           </CallBar>
         ) : (
           <div className="px-3 py-2">
-            <SceneBar scene={scene} scenes={scenes} isAdmin={isAdmin} toolLabel={visibleTools.find((item) => item.id === tool)?.label || ""} onActivate={(id) => void activate(id)} />
+            <SceneBar scene={scene} scenes={scenes} isAdmin={isAdmin} toolLabel={visibleTools.find((item) => item.id === tool)?.label || ""} onOpen={(id) => void openScene(id)} />
           </div>
         )}
       </div>
@@ -797,7 +857,7 @@ function TableInner() {
             <div className="absolute inset-0 flex items-center justify-center">
               {isAdmin ? (
                 <button type="button" className="btn btn-primary" onClick={() => void createScene()}>
-                  Create a scene
+                  Create a map
                 </button>
               ) : (
                 <p className="text-[var(--ink-dim)]">The GM has not opened a map yet.</p>
@@ -809,21 +869,70 @@ function TableInner() {
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
           {isAdmin && scene ? (
             <div className="flex flex-col gap-2">
-              <button type="button" className="btn" onClick={() => void createScene()}>
-                New scene
-              </button>
-              <label className="btn cursor-pointer">
-                Upload map
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium">Maps</span>
+                <button type="button" className="btn" onClick={() => void createScene()}>
+                  New map
+                </button>
+              </div>
+              <ul className="flex flex-col gap-1">
+                {scenes.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className={`btn w-full text-left ${item.id === scene.id ? "btn-primary" : ""}`}
+                      onClick={() => void openScene(item.id)}
+                    >
+                      {item.name}
+                      {item.active ? " · players" : ""}
+                      {item.hasMap === false ? " · no image" : ""}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <label className="text-sm text-[var(--ink-dim)]">
+                Name
+                <input
+                  className="field-input"
+                  value={nameDraft}
+                  maxLength={80}
+                  onChange={(event) => setNameDraft(event.target.value)}
+                  onBlur={() => {
+                    void saveMapName().catch((err: unknown) => setError(err instanceof ApiError ? err.message : "Could not rename the map."));
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
+                  }}
+                />
+              </label>
+              <label className={`btn cursor-pointer ${uploading ? "pointer-events-none opacity-40" : ""}`}>
+                {uploading ? "Uploading…" : scene.mapUrl ? "Replace map" : "Upload map"}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   className="hidden"
+                  disabled={uploading}
                   onChange={(event) => {
                     const file = event.target.files?.[0];
+                    event.target.value = "";
                     if (file) void uploadMap(file).catch((err: unknown) => setError(err instanceof ApiError ? err.message : "Upload failed."));
                   }}
                 />
               </label>
+              {scene.id === shownId ? (
+                <p className="text-sm text-[var(--ink-dim)]">Players are on this map.</p>
+              ) : (
+                <button type="button" className="btn" onClick={() => void activate(scene.id).catch((err: unknown) => setError(err instanceof ApiError ? err.message : "Could not show this map."))}>
+                  Show to players
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => void deleteScene().catch((err: unknown) => setError(err instanceof ApiError ? err.message : "Could not delete the map."))}
+              >
+                Delete map
+              </button>
               <button type="button" className="btn" onClick={() => void addToken()}>
                 Add token
               </button>

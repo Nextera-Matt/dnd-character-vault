@@ -1,3 +1,12 @@
+function failureMessage(status: number, data: unknown): string {
+  const raw =
+    data && typeof data === "object" && "error" in data && typeof data.error === "string" ? data.error : "";
+  if (status === 413 || /<\s*html/i.test(raw) || raw.includes("Request Entity Too Large")) {
+    return "That upload is too large for the server to accept.";
+  }
+  return raw || `Request failed (${status})`;
+}
+
 export class ApiError extends Error {
   status: number;
   body: unknown;
@@ -24,11 +33,7 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
     }
   }
   if (!res.ok) {
-    const message =
-      data && typeof data === "object" && "error" in data && typeof data.error === "string"
-        ? data.error
-        : `Request failed (${res.status})`;
-    throw new ApiError(res.status, message, data);
+    throw new ApiError(res.status, failureMessage(res.status, data), data);
   }
   return data as T;
 }

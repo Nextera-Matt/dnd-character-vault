@@ -8,7 +8,9 @@ const { hpState } = require('./npc-data');
 const { plainText, CONDITIONS_MAX } = require('./character-data');
 
 const UPLOAD_DIR = path.join(__dirname, 'data', 'uploads');
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+// Battle maps are often tens of megabytes. nginx client_max_body_size must
+// sit above this, or the proxy answers with an HTML 413 before this runs.
+const MAX_MAP_BYTES = 128 * 1024 * 1024;
 const MAX_DRAWING_POINTS = 2000;
 const MAX_SDP_LENGTH = 20000;
 const SIGNAL_LIMIT = 60;
@@ -149,7 +151,7 @@ function sceneJson(row) {
 }
 
 function sceneSummary(row) {
-  return { id: row.id, name: row.name, active: row.active === 1 };
+  return { id: row.id, name: row.name, active: row.active === 1, hasMap: !!row.map_path };
 }
 
 // GMs see an NPC's stat block link and exact HP; players only a coarse state.
@@ -363,15 +365,20 @@ function removeUpload(filename) {
   }
 }
 
-function saveImage(buf, kind) {
-  const filename = crypto.randomBytes(16).toString('hex') + kind.ext;
-  if (!safeFilename(filename)) throw new Error('Generated an unsafe upload name.');
-  const dest = path.join(UPLOAD_DIR, filename);
-  fs.writeFileSync(dest, buf, { flag: 'wx' });
-  return filename;
+function removePart(filePath) {
+  if (!filePath) return;
+  try {
+    fs.unlinkSync(filePath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('Could not remove an upload', { message });
+  }
 }
 
-function readImageField(req, fieldName) {
+// Writes the map straight to disk. Holding a full battle map in memory
+// doubles the cost of a large upload.
+function readMapUpload(req) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const done = (err, result) => {
@@ -384,46 +391,88 @@ function readImageField(req, fieldName) {
     try {
       busboy = Busboy({
         headers: req.headers,
-        limits: { files: 1, fileSize: MAX_IMAGE_BYTES, fields: 5, parts: 6 },
+        limits: { files: 1, fileSize: MAX_MAP_BYTES, fields: 5, parts: 6 },
       });
     } catch (err) {
       done(err);
       return;
     }
-    const chunks = [];
     let sawField = false;
     let tooBig = false;
+    let tmpPath = null;
+    let fileDone = Promise.resolve();
+    const discard = (err) => {
+      fileDone.finally(() => {
+        removePart(tmpPath);
+        done(err);
+      });
+    };
     busboy.on('file', (name, stream) => {
-      if (name !== fieldName || sawField) {
+      if (name !== 'map' || sawField) {
         stream.resume();
         return;
       }
       sawField = true;
+      tmpPath = path.join(UPLOAD_DIR, `${crypto.randomBytes(16).toString('hex')}.part`);
+      const out = fs.createWriteStream(tmpPath, { flags: 'wx' });
+      fileDone = new Promise((resolveFile, rejectFile) => {
+        out.on('finish', resolveFile);
+        out.on('error', rejectFile);
+        stream.on('error', rejectFile);
+      });
       stream.on('limit', () => {
         tooBig = true;
-        chunks.length = 0;
       });
-      stream.on('data', (chunk) => {
-        if (!tooBig) chunks.push(chunk);
-      });
-      stream.on('error', (err) => done(err));
+      stream.pipe(out);
     });
-    busboy.on('error', (err) => done(err));
+    busboy.on('error', (err) => discard(err));
     busboy.on('finish', () => {
-      if (tooBig) return done(null, { error: 'too-big' });
-      if (!sawField) return done(null, { error: 'missing' });
-      const buf = Buffer.concat(chunks);
-      const kind = detectImage(buf);
-      if (!kind) return done(null, { error: 'type' });
-      done(null, { buf, ext: kind.ext, mime: kind.mime });
+      fileDone.then(() => {
+        if (!sawField) return done(null, { error: 'missing' });
+        if (tooBig) {
+          removePart(tmpPath);
+          return done(null, { error: 'too-big' });
+        }
+        let header;
+        try {
+          const fd = fs.openSync(tmpPath, 'r');
+          try {
+            const buf = Buffer.alloc(16);
+            const n = fs.readSync(fd, buf, 0, 16, 0);
+            header = buf.subarray(0, n);
+          } finally {
+            fs.closeSync(fd);
+          }
+        } catch (err) {
+          removePart(tmpPath);
+          return done(err);
+        }
+        const kind = detectImage(header);
+        if (!kind) {
+          removePart(tmpPath);
+          return done(null, { error: 'type' });
+        }
+        const filename = crypto.randomBytes(16).toString('hex') + kind.ext;
+        if (!safeFilename(filename)) {
+          removePart(tmpPath);
+          return done(new Error('Generated an unsafe upload name.'));
+        }
+        try {
+          fs.renameSync(tmpPath, path.join(UPLOAD_DIR, filename));
+        } catch (err) {
+          removePart(tmpPath);
+          return done(err);
+        }
+        done(null, { filename, mime: kind.mime });
+      }).catch((err) => discard(err));
     });
-    req.on('error', (err) => done(err));
+    req.on('error', (err) => discard(err));
     req.pipe(busboy);
   });
 }
 
 function uploadError(result) {
-  if (result.error === 'too-big') return 'Image must be 8MB or smaller.';
+  if (result.error === 'too-big') return 'Map must be 128MB or smaller.';
   if (result.error === 'type') return 'Only JPEG, PNG, and WebP images are allowed.';
   return 'Choose an image to upload.';
 }
@@ -657,18 +706,25 @@ function registerTableRoutes(app, deps) {
       'SELECT * FROM scenes WHERE session_id = ? ORDER BY sort ASC, id ASC'
     ).all(session.id);
     const active = sceneRows.find((row) => row.active === 1) || null;
-    const contents = active
+    // Players always get the map currently shown. A GM may open another map
+    // to rename, replace, or delete it without changing what players see.
+    const requested = Number(Array.isArray(req.query.scene) ? req.query.scene[0] : req.query.scene);
+    const viewed = isAdmin && Number.isInteger(requested)
+      ? (sceneRows.find((row) => row.id === requested) || active)
+      : active;
+    const contents = viewed
       ? {
-          tokens: loadTokens(active.id, isAdmin),
-          walls: loadWalls(active.id),
-          drawings: loadDrawings(active.id, isAdmin),
-          fogReveals: loadFog(active.id),
+          tokens: loadTokens(viewed.id, isAdmin),
+          walls: loadWalls(viewed.id),
+          drawings: loadDrawings(viewed.id, isAdmin),
+          fogReveals: loadFog(viewed.id),
         }
       : { tokens: [], walls: [], drawings: [], fogReveals: [] };
     res.json({
       isAdmin,
       scenes: isAdmin ? sceneRows.map(sceneSummary) : (active ? [sceneSummary(active)] : []),
       activeScene: active ? sceneJson(active) : null,
+      scene: viewed ? sceneJson(viewed) : null,
       ...contents,
     });
   });
@@ -772,16 +828,15 @@ function registerTableRoutes(app, deps) {
       return res.status(400).json({ error: 'Expected a multipart upload.' });
     }
     try {
-      const uploaded = await readImageField(req, 'map');
+      const uploaded = await readMapUpload(req);
       if (uploaded.error) return res.status(400).json({ error: uploadError(uploaded) });
-      const filename = saveImage(uploaded.buf, uploaded);
       try {
-        db.prepare('UPDATE scenes SET map_path = ?, map_mime = ? WHERE id = ?').run(filename, uploaded.mime, existing.id);
+        db.prepare('UPDATE scenes SET map_path = ?, map_mime = ? WHERE id = ?').run(uploaded.filename, uploaded.mime, existing.id);
       } catch (err) {
-        removeUpload(filename);
+        removeUpload(uploaded.filename);
         throw err;
       }
-      if (existing.map_path && existing.map_path !== filename) removeUpload(existing.map_path);
+      if (existing.map_path && existing.map_path !== uploaded.filename) removeUpload(existing.map_path);
       const scene = sceneJson(db.prepare('SELECT * FROM scenes WHERE id = ?').get(existing.id));
       publishScene(session.id, scene, false);
       res.json({ scene });
@@ -790,6 +845,35 @@ function registerTableRoutes(app, deps) {
       logFailure('Map upload failed', session.id, message);
       if (!res.headersSent) res.status(500).json({ error: 'Upload failed.' });
     }
+  });
+
+  app.delete('/api/sessions/:id/scenes/:sceneId', requireAuth, (req, res) => {
+    const session = memberSession(req, res, isMember);
+    if (!session) return;
+    if (!requireAdmin(session, req, res, isSessionAdmin)) return;
+    const existing = sceneInSession(req.params.sceneId, session.id);
+    if (!existing) return res.status(404).json({ error: 'Scene not found.' });
+    const tokenImages = db.prepare(
+      'SELECT image_path FROM tokens WHERE scene_id = ? AND image_path IS NOT NULL'
+    ).all(existing.id);
+    const wasActive = existing.active === 1;
+    const remove = db.transaction(() => {
+      db.prepare('DELETE FROM scenes WHERE id = ?').run(existing.id);
+      if (!wasActive) return null;
+      const next = db.prepare(
+        'SELECT * FROM scenes WHERE session_id = ? ORDER BY sort ASC, id ASC LIMIT 1'
+      ).get(session.id);
+      if (next) db.prepare('UPDATE scenes SET active = 1 WHERE id = ?').run(next.id);
+      return next ? next.id : null;
+    });
+    const nextId = remove();
+    if (existing.map_path) removeUpload(existing.map_path);
+    for (const row of tokenImages) removeUpload(row.image_path);
+    const next = nextId ? sceneJson(db.prepare('SELECT * FROM scenes WHERE id = ?').get(nextId)) : null;
+    if (wasActive) publish(session.id, { type: 'scene', scene: next });
+    else publishToGms(session.id, { type: 'scene', scene: next });
+    publishEncounter(session.id);
+    res.json({ ok: true, scene: next });
   });
 
   app.post('/api/sessions/:id/tokens', requireAuth, (req, res) => {
