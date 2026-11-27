@@ -53,6 +53,21 @@ type Camera = { x: number; y: number; scale: number };
 const MAP_SCALE_MIN = 0.2;
 const MAP_SCALE_MAX = 4;
 const MAP_NUDGE_PX = 96;
+const TOKEN_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+function isTokenImage(file: File): boolean {
+  if (TOKEN_IMAGE_TYPES.has(file.type)) return true;
+  return /\.(png|jpe?g|webp)$/i.test(file.name);
+}
+
+function tokenNameFromFile(file: File): string {
+  const base = file.name.replace(/\.[^.]+$/u, "").replace(/[_-]+/gu, " ").replace(/\s+/gu, " ").trim();
+  return base.slice(0, 80) || "NPC";
+}
+
+function droppedFiles(event: React.DragEvent): boolean {
+  return Array.from(event.dataTransfer.types).includes("Files");
+}
 
 function zoomCamera(cam: Camera, px: number, py: number, factor: number) {
   const prev = cam.scale;
@@ -126,6 +141,8 @@ function TableInner() {
   const [shownId, setShownId] = useState<number | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [tokenUpload, setTokenUpload] = useState(false);
+  const [imageDrop, setImageDrop] = useState(false);
   const [tokens, setTokens] = useState<TokenRecord[]>([]);
   const [walls, setWalls] = useState<WallRecord[]>([]);
   const [drawings, setDrawings] = useState<DrawingRecord[]>([]);
@@ -151,6 +168,7 @@ function TableInner() {
   const images = useRef(new Map<string, HTMLImageElement>());
   const space = useRef(false);
   const removing = useRef(false);
+  const uploadingToken = useRef(false);
   const adminRef = useRef(false);
   const meRef = useRef<MeUser | null>(null);
   meRef.current = me;
@@ -618,6 +636,126 @@ function TableInner() {
     }
   }
 
+  function rememberToken(raw: Record<string, unknown>) {
+    const next = asToken(raw);
+    setTokens((prev) => (prev.some((item) => item.id === next.id) ? prev.map((item) => (item.id === next.id ? next : item)) : [...prev, next]));
+    return next;
+  }
+
+  async function uploadTokenImage(tokenId: number, file: File) {
+    if (!sessionId) return;
+    const body = new FormData();
+    body.set("image", file);
+    const saved = await api<{ token: Record<string, unknown> }>(`/api/sessions/${sessionId}/tokens/${tokenId}/image`, {
+      method: "POST",
+      body,
+    });
+    rememberToken(saved.token);
+  }
+
+  async function withTokenUpload(action: () => Promise<void>) {
+    if (!sessionId || uploadingToken.current) return;
+    uploadingToken.current = true;
+    setTokenUpload(true);
+    setError("");
+    try {
+      await action();
+    } catch (err) {
+      console.error("Could not set a token image", { message: err instanceof Error ? err.message : String(err) });
+      setError(err instanceof ApiError || err instanceof Error ? err.message : "Could not set that token image.");
+    } finally {
+      uploadingToken.current = false;
+      setTokenUpload(false);
+    }
+  }
+
+  function addNpcFromImage(file: File) {
+    if (!sessionId || !scene) return;
+    if (!isTokenImage(file)) {
+      setError("Only JPEG, PNG, and WebP images are allowed.");
+      return;
+    }
+    const name = window.prompt("NPC name", tokenNameFromFile(file));
+    if (!name || !name.trim()) return;
+    const [x, y] = viewCenter();
+    void withTokenUpload(async () => {
+      const created = await api<{ token: Record<string, unknown> }>(`/api/sessions/${sessionId}/tokens`, {
+        method: "POST",
+        body: JSON.stringify({ sceneId: scene.id, name: name.trim(), x, y, size: 1, color: "#b5523b" }),
+      });
+      const token = rememberToken(created.token);
+      setSelected(token.id);
+      await uploadTokenImage(token.id, file);
+    });
+  }
+
+  function worldFromClient(clientX: number, clientY: number): Point {
+    const canvas = canvasRef.current;
+    const rect = canvas?.getBoundingClientRect();
+    const cam = camera.current;
+    if (!rect) return [0, 0];
+    return [(clientX - rect.left - cam.x) / cam.scale, (clientY - rect.top - cam.y) / cam.scale];
+  }
+
+  function onMapDragEnter(event: React.DragEvent<HTMLDivElement>) {
+    if (!scene || !droppedFiles(event)) return;
+    event.preventDefault();
+    setImageDrop(true);
+  }
+
+  function onMapDragOver(event: React.DragEvent<HTMLDivElement>) {
+    if (!droppedFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
+  function onMapDragLeave(event: React.DragEvent<HTMLDivElement>) {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    setImageDrop(false);
+  }
+
+  function onMapDrop(event: React.DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setImageDrop(false);
+    if (!sessionId || !scene) return;
+    const file = Array.from(event.dataTransfer.files).find(isTokenImage);
+    if (!file) {
+      setError("Only JPEG, PNG, and WebP images are allowed.");
+      return;
+    }
+    const point = worldFromClient(event.clientX, event.clientY);
+    const hit = tokenAt(point);
+    if (hit && !isAdmin && hit.ownerUserId !== me?.id) {
+      setError("Drop the image on your own token.");
+      return;
+    }
+    if (!hit && !isAdmin) {
+      setError("Drop the image on your own token.");
+      return;
+    }
+    void withTokenUpload(async () => {
+      let tokenId = hit?.id ?? null;
+      if (tokenId == null) {
+        const created = await api<{ token: Record<string, unknown> }>(`/api/sessions/${sessionId}/tokens`, {
+          method: "POST",
+          body: JSON.stringify({
+            sceneId: scene.id,
+            name: tokenNameFromFile(file),
+            x: point[0],
+            y: point[1],
+            size: 1,
+            color: "#b5523b",
+          }),
+        });
+        const token = rememberToken(created.token);
+        setSelected(token.id);
+        tokenId = token.id;
+      }
+      await uploadTokenImage(tokenId, file);
+    });
+  }
+
   async function partyHp(character: SessionCharacter, sign: 1 | -1) {
     if (!sessionId) return;
     const amount = Math.trunc(Number(partyAmount));
@@ -649,11 +787,11 @@ function TableInner() {
     }
   }
 
-  async function addToken(character?: SessionCharacter) {
-    if (!sessionId || !scene) return;
+  async function addToken(character?: SessionCharacter): Promise<TokenRecord | null> {
+    if (!sessionId || !scene) return null;
     const [x, y] = viewCenter();
     const vision = character ? await sheetVision(character) : {};
-    await api(`/api/sessions/${sessionId}/tokens`, {
+    const created = await api<{ token: Record<string, unknown> }>(`/api/sessions/${sessionId}/tokens`, {
       method: "POST",
       body: JSON.stringify({
         sceneId: scene.id,
@@ -665,6 +803,23 @@ function TableInner() {
         color: "#d4a054",
         ...vision,
       }),
+    });
+    const token = rememberToken(created.token);
+    setSelected(token.id);
+    return token;
+  }
+
+  function setCharacterTokenImage(character: SessionCharacter, file: File) {
+    if (!isTokenImage(file)) {
+      setError("Only JPEG, PNG, and WebP images are allowed.");
+      return;
+    }
+    void withTokenUpload(async () => {
+      const existing = tokensRef.current.find((token) => token.characterId === character.id) ?? null;
+      const token = existing ?? (await addToken(character));
+      if (!token) return;
+      setSelected(token.id);
+      await uploadTokenImage(token.id, file);
     });
   }
 
@@ -911,7 +1066,14 @@ function TableInner() {
             </button>
           ) : null}
         </nav>
-        <div ref={mapRef} className="relative min-w-0 flex-1 touch-none">
+        <div
+          ref={mapRef}
+          className="relative min-w-0 flex-1 touch-none"
+          onDragEnter={onMapDragEnter}
+          onDragOver={onMapDragOver}
+          onDragLeave={onMapDragLeave}
+          onDrop={onMapDrop}
+        >
           <canvas
             ref={canvasRef}
             className="block h-full w-full touch-none"
@@ -940,6 +1102,13 @@ function TableInner() {
               <MapControl label="Zoom out" onHold={() => holdMapControl(() => zoomBy(1 / 1.2))}>−</MapControl>
             </div>
           </div>
+          {imageDrop && scene ? (
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center border-2 border-dashed border-[var(--gold-dim)] bg-[color-mix(in_srgb,var(--bg)_55%,transparent)]">
+              <p className="surface px-4 py-2 text-sm">
+                {isAdmin ? "Drop to place an NPC, or drop on a token to set its image." : "Drop on your token to set its image."}
+              </p>
+            </div>
+          ) : null}
           {!scene ? (
             <div className="absolute inset-0 flex items-center justify-center">
               {isAdmin ? (
@@ -1023,6 +1192,21 @@ function TableInner() {
               <button type="button" className="btn" onClick={() => void addToken()}>
                 Add token
               </button>
+              <label className={`btn cursor-pointer ${tokenUpload ? "pointer-events-none opacity-40" : ""}`}>
+                {tokenUpload ? "Uploading…" : "Add NPC from image"}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  disabled={tokenUpload}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) addNpcFromImage(file);
+                  }}
+                />
+              </label>
+              <p className="text-sm text-[var(--ink-dim)]">Or drop an image on the map. Dropping it on a token replaces that picture.</p>
               <label className="text-sm text-[var(--ink-dim)]">
                 Squares
                 <input
@@ -1058,6 +1242,70 @@ function TableInner() {
           {chosen ? (
             <div className="surface p-3 text-sm">
               <div className="font-medium">{chosen.name}</div>
+              {isAdmin ? (
+                <label className="mt-2 block text-[var(--ink-dim)]">
+                  Name
+                  <input
+                    className="field-input mt-1 w-full"
+                    defaultValue={chosen.name}
+                    key={`${chosen.id}-${chosen.name}`}
+                    maxLength={80}
+                    onBlur={(event) => {
+                      const name = event.target.value.trim();
+                      if (name && name !== chosen.name) {
+                        void saveToken({ name }).catch((err: unknown) =>
+                          setError(err instanceof ApiError ? err.message : "Could not rename that token."),
+                        );
+                      }
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.currentTarget.blur();
+                    }}
+                  />
+                </label>
+              ) : null}
+              {isAdmin || chosen.ownerUserId === me?.id ? (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <label className={`btn cursor-pointer ${tokenUpload ? "pointer-events-none opacity-40" : ""}`}>
+                    {tokenUpload ? "Uploading…" : chosen.imageUrl ? "Replace image" : "Token image"}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      disabled={tokenUpload}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (!file) return;
+                        if (!isTokenImage(file)) {
+                          setError("Only JPEG, PNG, and WebP images are allowed.");
+                          return;
+                        }
+                        void withTokenUpload(() => uploadTokenImage(chosen.id, file));
+                      }}
+                    />
+                  </label>
+                  {chosen.imageUrl ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={tokenUpload}
+                      onClick={() => {
+                        if (!sessionId) return;
+                        void withTokenUpload(async () => {
+                          const saved = await api<{ token: Record<string, unknown> }>(
+                            `/api/sessions/${sessionId}/tokens/${chosen.id}/image`,
+                            { method: "DELETE" },
+                          );
+                          rememberToken(saved.token);
+                        });
+                      }}
+                    >
+                      Remove image
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               {chosen.characterId ? (
                 <a className="btn mt-2 inline-block" href={`/sheet/?id=${chosen.characterId}`} target="_blank" rel="noreferrer">
                   Open sheet
@@ -1162,9 +1410,26 @@ function TableInner() {
                   Sheet
                 </a>
                 {scene && (isAdmin || character.isOwner) ? (
-                  <button type="button" className="btn" onClick={() => void addToken(character)}>
-                    Place
-                  </button>
+                  <>
+                    <button type="button" className="btn" onClick={() => void addToken(character)}>
+                      Place
+                    </button>
+                    <label className={`btn cursor-pointer ${tokenUpload ? "pointer-events-none opacity-40" : ""}`}>
+                      Image
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        disabled={tokenUpload}
+                        aria-label={`Token image for ${character.name}`}
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          if (file) setCharacterTokenImage(character, file);
+                        }}
+                      />
+                    </label>
+                  </>
                 ) : null}
               </div>
             ))}

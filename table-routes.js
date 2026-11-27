@@ -11,6 +11,7 @@ const UPLOAD_DIR = path.join(__dirname, 'data', 'uploads');
 // Battle maps are often tens of megabytes. nginx client_max_body_size must
 // sit above this, or the proxy answers with an HTML 413 before this runs.
 const MAX_MAP_BYTES = 128 * 1024 * 1024;
+const MAX_TOKEN_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_DRAWING_POINTS = 2000;
 const MAX_SDP_LENGTH = 20000;
 const SIGNAL_LIMIT = 60;
@@ -365,6 +366,15 @@ function removeUpload(filename) {
   }
 }
 
+// Deletes a file only after nothing in the database still points at it.
+function releaseUpload(filename) {
+  const safe = safeFilename(filename);
+  if (!safe) return;
+  const maps = db.prepare('SELECT COUNT(*) AS n FROM scenes WHERE map_path = ?').get(safe).n;
+  const tokens = db.prepare('SELECT COUNT(*) AS n FROM tokens WHERE image_path = ?').get(safe).n;
+  if (maps === 0 && tokens === 0) removeUpload(safe);
+}
+
 function removePart(filePath) {
   if (!filePath) return;
   try {
@@ -376,9 +386,9 @@ function removePart(filePath) {
   }
 }
 
-// Writes the map straight to disk. Holding a full battle map in memory
+// Writes the image straight to disk. Holding a full battle map in memory
 // doubles the cost of a large upload.
-function readMapUpload(req) {
+function readImageUpload(req, field, maxBytes) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const done = (err, result) => {
@@ -391,7 +401,7 @@ function readMapUpload(req) {
     try {
       busboy = Busboy({
         headers: req.headers,
-        limits: { files: 1, fileSize: MAX_MAP_BYTES, fields: 5, parts: 6 },
+        limits: { files: 1, fileSize: maxBytes, fields: 5, parts: 6 },
       });
     } catch (err) {
       done(err);
@@ -408,7 +418,7 @@ function readMapUpload(req) {
       });
     };
     busboy.on('file', (name, stream) => {
-      if (name !== 'map' || sawField) {
+      if (name !== field || sawField) {
         stream.resume();
         return;
       }
@@ -471,8 +481,8 @@ function readMapUpload(req) {
   });
 }
 
-function uploadError(result) {
-  if (result.error === 'too-big') return 'Map must be 128MB or smaller.';
+function uploadError(result, tooBigMessage) {
+  if (result.error === 'too-big') return tooBigMessage;
   if (result.error === 'type') return 'Only JPEG, PNG, and WebP images are allowed.';
   return 'Choose an image to upload.';
 }
@@ -836,8 +846,8 @@ function registerTableRoutes(app, deps) {
       return res.status(400).json({ error: 'Expected a multipart upload.' });
     }
     try {
-      const uploaded = await readMapUpload(req);
-      if (uploaded.error) return res.status(400).json({ error: uploadError(uploaded) });
+      const uploaded = await readImageUpload(req, 'map', MAX_MAP_BYTES);
+      if (uploaded.error) return res.status(400).json({ error: uploadError(uploaded, 'Map must be 128MB or smaller.') });
       try {
         db.prepare('UPDATE scenes SET map_path = ?, map_mime = ? WHERE id = ?').run(uploaded.filename, uploaded.mime, existing.id);
       } catch (err) {
@@ -1111,6 +1121,75 @@ function registerTableRoutes(app, deps) {
     res.json({ token: tokenJson(row, isAdmin) });
   });
 
+  // A GM can set any token's picture. A player can set a picture only on a
+  // token they own, and never on the GM layer.
+  function tokenForImage(req, res, session) {
+    const isAdmin = isSessionAdmin(session.id, req.user.id);
+    const existing = tokenInSession(req.params.tokenId, session.id);
+    if (!existing || (!isAdmin && existing.layer === 'gm')) {
+      res.status(404).json({ error: 'Token not found.' });
+      return null;
+    }
+    if (!isAdmin && existing.owner_user_id !== req.user.id) {
+      res.status(403).json({ error: 'Not yours to edit.' });
+      return null;
+    }
+    return { existing, isAdmin };
+  }
+
+  app.post('/api/sessions/:id/tokens/:tokenId/image', requireAuth, async (req, res) => {
+    const session = memberSession(req, res, isMember);
+    if (!session) {
+      req.resume();
+      return;
+    }
+    const allowed = tokenForImage(req, res, session);
+    if (!allowed) {
+      req.resume();
+      return;
+    }
+    const type = String(req.headers['content-type'] || '');
+    if (!type.toLowerCase().startsWith('multipart/form-data')) {
+      req.resume();
+      return res.status(400).json({ error: 'Expected a multipart upload.' });
+    }
+    try {
+      const uploaded = await readImageUpload(req, 'image', MAX_TOKEN_IMAGE_BYTES);
+      if (uploaded.error) {
+        return res.status(400).json({ error: uploadError(uploaded, 'Token image must be 8MB or smaller.') });
+      }
+      const previous = allowed.existing.image_path;
+      try {
+        db.prepare('UPDATE tokens SET image_path = ? WHERE id = ?').run(uploaded.filename, allowed.existing.id);
+      } catch (err) {
+        removeUpload(uploaded.filename);
+        throw err;
+      }
+      if (previous && previous !== uploaded.filename) releaseUpload(previous);
+      const row = db.prepare('SELECT * FROM tokens WHERE id = ?').get(allowed.existing.id);
+      publishToken(session.id, row);
+      res.json({ token: tokenJson(row, allowed.isAdmin) });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logFailure('Token image upload failed', session.id, message);
+      if (!res.headersSent) res.status(500).json({ error: 'Upload failed.' });
+    }
+  });
+
+  app.delete('/api/sessions/:id/tokens/:tokenId/image', requireAuth, (req, res) => {
+    const session = memberSession(req, res, isMember);
+    if (!session) return;
+    const allowed = tokenForImage(req, res, session);
+    if (!allowed) return;
+    const previous = allowed.existing.image_path;
+    if (!previous) return res.status(400).json({ error: 'That token has no image.' });
+    db.prepare('UPDATE tokens SET image_path = NULL WHERE id = ?').run(allowed.existing.id);
+    releaseUpload(previous);
+    const row = db.prepare('SELECT * FROM tokens WHERE id = ?').get(allowed.existing.id);
+    publishToken(session.id, row);
+    res.json({ token: tokenJson(row, allowed.isAdmin) });
+  });
+
   app.delete('/api/sessions/:id/tokens/:tokenId', requireAuth, (req, res) => {
     const session = memberSession(req, res, isMember);
     if (!session) return;
@@ -1122,8 +1201,9 @@ function registerTableRoutes(app, deps) {
     if (!isAdmin && existing.owner_user_id !== req.user.id) {
       return res.status(403).json({ error: 'Not yours to delete.' });
     }
+    const previousImage = existing.image_path;
     db.prepare('DELETE FROM tokens WHERE id = ?').run(existing.id);
-    if (existing.image_path) removeUpload(existing.image_path);
+    if (previousImage) releaseUpload(previousImage);
     publish(session.id, { type: 'token-removed', tokenId: existing.id });
     publishEncounter(session.id);
     res.json({ ok: true });

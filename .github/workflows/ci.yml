@@ -44,6 +44,8 @@ jobs:
           - name: NPC stat blocks
             file: tests/npc-data.test.js
             node-path: tests/node_modules_cache/node_modules
+          - name: Token images
+            file: tests/token-image.test.js
 
     steps:
       - uses: actions/checkout@v4
