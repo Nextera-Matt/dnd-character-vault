@@ -1389,48 +1389,48 @@ function TableInner() {
             </div>
             {party.length === 0 ? <p className="text-sm text-[var(--ink-dim)]">No characters in this session yet.</p> : null}
             {party.map((character) => (
-              <div key={character.id} className="mb-2 flex items-center gap-2 border-b border-[var(--hairline)] pb-2 text-sm">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium">{character.name}</div>
-                  <div className="text-[var(--ink-dim)]">
-                    {character.hpCur}/{character.hpMax} HP{character.tempHp ? ` +${character.tempHp}` : ""} · AC {character.ac}
-                  </div>
+              <div key={character.id} className="mb-2 border-b border-[var(--hairline)] pb-2 text-sm">
+                <div className="truncate font-medium">{character.name}</div>
+                <div className="truncate text-[var(--ink-dim)]">
+                  {character.hpCur}/{character.hpMax} HP{character.tempHp ? ` +${character.tempHp}` : ""} · AC {character.ac}
                 </div>
-                {isAdmin || character.isOwner ? (
-                  <>
-                    <button type="button" className="btn" aria-label={`Damage ${character.name}`} onClick={() => void partyHp(character, -1)}>
-                      −
-                    </button>
-                    <button type="button" className="btn" aria-label={`Heal ${character.name}`} onClick={() => void partyHp(character, 1)}>
-                      +
-                    </button>
-                  </>
-                ) : null}
-                <a className="btn" href={`/sheet/?id=${character.id}`} target="_blank" rel="noreferrer">
-                  Sheet
-                </a>
-                {scene && (isAdmin || character.isOwner) ? (
-                  <>
-                    <button type="button" className="btn" onClick={() => void addToken(character)}>
-                      Place
-                    </button>
-                    <label className={`btn cursor-pointer ${tokenUpload ? "pointer-events-none opacity-40" : ""}`}>
-                      Image
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        className="hidden"
-                        disabled={tokenUpload}
-                        aria-label={`Token image for ${character.name}`}
-                        onChange={(event) => {
-                          const file = event.target.files?.[0];
-                          event.target.value = "";
-                          if (file) setCharacterTokenImage(character, file);
-                        }}
-                      />
-                    </label>
-                  </>
-                ) : null}
+                <div className="mt-1 flex flex-wrap items-center gap-1">
+                  {isAdmin || character.isOwner ? (
+                    <>
+                      <button type="button" className="btn" aria-label={`Damage ${character.name}`} onClick={() => void partyHp(character, -1)}>
+                        −
+                      </button>
+                      <button type="button" className="btn" aria-label={`Heal ${character.name}`} onClick={() => void partyHp(character, 1)}>
+                        +
+                      </button>
+                    </>
+                  ) : null}
+                  <a className="btn" href={`/sheet/?id=${character.id}`} target="_blank" rel="noreferrer">
+                    Sheet
+                  </a>
+                  {scene && (isAdmin || character.isOwner) ? (
+                    <>
+                      <button type="button" className="btn" onClick={() => void addToken(character)}>
+                        Place
+                      </button>
+                      <label className={`btn cursor-pointer ${tokenUpload ? "pointer-events-none opacity-40" : ""}`}>
+                        Image
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          disabled={tokenUpload}
+                          aria-label={`Token image for ${character.name}`}
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = "";
+                            if (file) setCharacterTokenImage(character, file);
+                          }}
+                        />
+                      </label>
+                    </>
+                  ) : null}
+                </div>
               </div>
             ))}
           </div>
