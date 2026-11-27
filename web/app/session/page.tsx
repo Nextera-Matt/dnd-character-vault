@@ -7,7 +7,8 @@ import { Suspense } from "react";
 import { MotionPage, Rise, Stagger, TiltCard } from "@/components/Motion";
 import { TopBar } from "@/components/TopBar";
 import { ApiError, api, utcStamp } from "@/lib/api";
-import type { MeUser, SessionCharacter, SessionDetail, SessionRoll } from "@/lib/types";
+import { sendCombatEdit, type CombatResult } from "@/lib/combat";
+import type { MeUser, SessionCharacter, SessionDetail, SessionMember, SessionRole, SessionRoll } from "@/lib/types";
 
 function SessionInner() {
   const router = useRouter();
@@ -20,9 +21,10 @@ function SessionInner() {
   const [countForYou, setCountForYou] = useState(0);
   const [missing, setMissing] = useState(false);
   const [tableError, setTableError] = useState("");
+  const [hpAmounts, setHpAmounts] = useState<Record<number, string>>({});
+  const [meId, setMeId] = useState<number | null>(null);
   const meIdRef = useRef<number | null>(null);
   const charactersRef = useRef<SessionCharacter[]>([]);
-  const hpInflight = useRef(new Set<number>());
   const hpChain = useRef(new Map<number, Promise<void>>());
 
   function rememberCharacters(next: SessionCharacter[]) {
@@ -35,6 +37,7 @@ function SessionInner() {
     try {
       const meData = await api<{ user: MeUser }>("/api/me");
       meIdRef.current = meData.user.id;
+      setMeId(meData.user.id);
     } catch {
       router.replace("/");
       return;
@@ -50,12 +53,7 @@ function SessionInner() {
       ]);
       setLimit(chars.limit);
       setCountForYou(chars.countForYou);
-      const next = chars.characters.map((c) =>
-        hpInflight.current.has(c.id)
-          ? { ...c, hpCur: charactersRef.current.find((local) => local.id === c.id)?.hpCur ?? c.hpCur }
-          : c,
-      );
-      rememberCharacters(next);
+      rememberCharacters(chars.characters);
       setRolls(log.rolls);
       setMissing(false);
     } catch (err) {
@@ -118,7 +116,26 @@ function SessionInner() {
       rememberCharacters(charactersRef.current.filter((c) => c.id !== message.characterId));
     }
 
+    function onRevealed(ev: Event) {
+      let message: { roll?: SessionRoll };
+      try {
+        message = JSON.parse((ev as MessageEvent).data) as { roll?: SessionRoll };
+      } catch (err) {
+        console.error("Could not read a revealed roll", err);
+        return;
+      }
+      const roll = message.roll;
+      if (!roll) return;
+      setRolls((prev) =>
+        prev.some((r) => r.id === roll.id)
+          ? prev.map((r) => (r.id === roll.id ? roll : r))
+          : [roll, ...prev].sort((a, b) => b.id - a.id).slice(0, 40),
+      );
+    }
+
     source.addEventListener("roll", onRoll);
+    source.addEventListener("roll-revealed", onRevealed);
+    source.addEventListener("members-changed", () => void load());
     source.addEventListener("rolls-cleared", () => setRolls([]));
     source.addEventListener("character", onCharacter);
     source.addEventListener("character-removed", onRemoved);
@@ -204,9 +221,11 @@ function SessionInner() {
     router.push("/vault/");
   }
 
-  function changeHp(id: number, delta: number) {
+  // Clicks on one character run in order so each edit sends the latest updatedAt.
+  function changeHp(id: number, hpChange: number) {
+    if (!Number.isInteger(hpChange) || hpChange === 0) return;
     const prev = hpChain.current.get(id) ?? Promise.resolve();
-    const next = prev.then(() => adjustHp(id, delta));
+    const next = prev.then(() => adjustHp(id, hpChange));
     hpChain.current.set(
       id,
       next.catch((err: unknown) => {
@@ -215,35 +234,67 @@ function SessionInner() {
     );
   }
 
-  async function adjustHp(id: number, delta: number) {
+  async function adjustHp(id: number, hpChange: number) {
     const current = charactersRef.current.find((c) => c.id === id);
-    if (!current?.isOwner) return;
-    const hpCur = Math.min(9999, Math.max(-999, current.hpCur + delta));
-    rememberCharacters(charactersRef.current.map((c) => (c.id === id ? { ...c, hpCur } : c)));
-    hpInflight.current.add(id);
+    if (!current || !sessionId) return;
     try {
-      const saved = await api<{ updatedAt: string; hpCur: number; hpMax: number; ac: number; conditions: string }>(
-        `/api/characters/${id}/vitals`,
-        {
-          method: "PATCH",
-          headers: { "If-Match": current.updatedAt },
-          body: JSON.stringify({ hpCur }),
-        },
-      );
-      rememberCharacters(
-        charactersRef.current.map((c) =>
-          c.id === id
-            ? { ...c, hpCur: saved.hpCur, hpMax: saved.hpMax, ac: saved.ac, conditions: saved.conditions, updatedAt: saved.updatedAt }
-            : c,
-        ),
-      );
+      const saved: CombatResult = await sendCombatEdit(sessionId, current, { hpChange });
+      rememberCharacters(charactersRef.current.map((c) => (c.id === id ? { ...c, ...saved } : c)));
       setTableError("");
     } catch (err) {
-      hpInflight.current.delete(id);
+      console.error("Combat edit failed", { characterId: id, err });
       setTableError(err instanceof ApiError ? err.message : "Could not update HP.");
       await load();
-    } finally {
-      hpInflight.current.delete(id);
+    }
+  }
+
+  function hpAmount(id: number): number {
+    const amount = Math.trunc(Number(hpAmounts[id] ?? 1));
+    return Number.isFinite(amount) && amount > 0 ? Math.min(amount, 999) : 1;
+  }
+
+  async function setRole(member: SessionMember, role: SessionRole) {
+    try {
+      await api(`/api/sessions/${sessionId}/members/${member.id}/role`, {
+        method: "POST",
+        body: JSON.stringify({ role }),
+      });
+      await load();
+    } catch (err) {
+      console.error("Could not change a member role", err);
+      window.alert(err instanceof ApiError ? err.message : "Could not change the role.");
+    }
+  }
+
+  async function transferGm(member: SessionMember) {
+    if (!window.confirm(`Hand the GM role to ${member.displayName}? You become a player.`)) return;
+    try {
+      await api(`/api/sessions/${sessionId}/transfer`, { method: "POST", body: JSON.stringify({ userId: member.id }) });
+      await load();
+    } catch (err) {
+      console.error("Could not hand over the GM role", err);
+      window.alert(err instanceof ApiError ? err.message : "Could not hand over the GM role.");
+    }
+  }
+
+  async function leaveSession() {
+    if (!window.confirm("Leave this session? Your characters here stay yours and come back if you rejoin with the invite code.")) return;
+    try {
+      await api(`/api/sessions/${sessionId}/leave`, { method: "POST" });
+      router.push("/vault/");
+    } catch (err) {
+      console.error("Could not leave the session", err);
+      window.alert(err instanceof ApiError ? err.message : "Could not leave the session.");
+    }
+  }
+
+  async function revealRoll(roll: SessionRoll) {
+    try {
+      const data = await api<{ roll: SessionRoll }>(`/api/sessions/${sessionId}/rolls/${roll.id}/reveal`, { method: "POST" });
+      setRolls((prev) => prev.map((r) => (r.id === data.roll.id ? data.roll : r)));
+    } catch (err) {
+      console.error("Could not reveal a roll", err);
+      window.alert(err instanceof ApiError ? err.message : "Could not reveal the roll.");
     }
   }
 
@@ -280,6 +331,7 @@ function SessionInner() {
                         <div className="font-[family-name:var(--font-mono)] text-2xl leading-none">
                           {c.hpCur}
                           <span className="text-sm text-[var(--ink-dim)]"> / {c.hpMax}</span>
+                          {c.tempHp ? <span className="text-sm text-[var(--gold)]"> +{c.tempHp}</span> : null}
                         </div>
                         <div className="mt-1 h-1.5 w-28 bg-[var(--hairline)]">
                           <div
@@ -298,13 +350,22 @@ function SessionInner() {
                         </div>
                       </div>
                     </div>
-                    {c.isOwner ? (
+                    {c.isOwner || session?.isAdmin ? (
                       <div className="flex gap-2">
-                        <button type="button" className="btn flex-1" onClick={() => changeHp(c.id, -1)} aria-label={`Damage ${c.name}`}>
-                          −1 HP
+                        <input
+                          type="number"
+                          min={1}
+                          max={999}
+                          className="w-14 text-center"
+                          value={hpAmounts[c.id] ?? "1"}
+                          onChange={(e) => setHpAmounts((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                          aria-label={`HP amount for ${c.name}`}
+                        />
+                        <button type="button" className="btn flex-1" onClick={() => changeHp(c.id, -hpAmount(c.id))} aria-label={`Damage ${c.name}`}>
+                          Damage
                         </button>
-                        <button type="button" className="btn flex-1" onClick={() => changeHp(c.id, 1)} aria-label={`Heal ${c.name}`}>
-                          +1 HP
+                        <button type="button" className="btn flex-1" onClick={() => changeHp(c.id, hpAmount(c.id))} aria-label={`Heal ${c.name}`}>
+                          Heal
                         </button>
                       </div>
                     ) : null}
@@ -357,6 +418,14 @@ function SessionInner() {
                       <span className="text-[var(--gold)]">{roll.displayName}</span>
                       <span className="font-[family-name:var(--font-mono)] text-[var(--ink)]">{roll.total}</span>
                     </div>
+                    {roll.hidden ? (
+                      <div className="flex items-center justify-between gap-2 text-[0.7rem] text-[var(--veil)]">
+                        <span>Secret: only GMs see this</span>
+                        <button type="button" className="btn text-[0.6rem]" onClick={() => void revealRoll(roll)}>
+                          Reveal
+                        </button>
+                      </div>
+                    ) : null}
                     <div className="text-[var(--ink-dim)]">
                       {roll.characterName ? `${roll.characterName} — ` : ""}
                       {roll.label}
@@ -373,9 +442,31 @@ function SessionInner() {
           <p className="text-center text-[var(--ink-dim)] text-sm mt-3">You&apos;ve reached the limit of {limit} characters in this session.</p>
         ) : null}
 
+        {session ? (
+          <section className="surface mt-10 p-5">
+            <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mb-3">Members</h3>
+            {session.members.map((m) => (
+              <MemberRow
+                key={m.id}
+                member={m}
+                isMe={m.id === meId}
+                canManage={session.isAdmin}
+                onRole={(role) => void setRole(m, role)}
+                onTransfer={() => void transferGm(m)}
+                onRemove={() => void removeMember(m.id, m.displayName)}
+              />
+            ))}
+            <div className="mt-4">
+              <button type="button" className="btn" onClick={() => void leaveSession()}>
+                Leave session
+              </button>
+            </div>
+          </section>
+        ) : null}
+
         {session?.isAdmin ? (
-          <section className="surface mt-10 p-5 border-[var(--gold-dim)]">
-            <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mb-3">Session Admin</h3>
+          <section className="surface mt-6 p-5 border-[var(--gold-dim)]">
+            <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mb-3">GM tools</h3>
             <div className="flex flex-wrap items-center gap-3 mb-4">
               <span>Invite code:</span>
               <span className="font-[family-name:var(--font-mono)] text-[var(--gold)] text-lg">{session.inviteCode}</span>
@@ -383,14 +474,6 @@ function SessionInner() {
                 Regenerate
               </button>
             </div>
-            {(session.members || []).map((m) => (
-              <div key={m.id} className="flex justify-between items-center py-2 border-b border-dotted border-[var(--hairline)]">
-                <span>{m.displayName}</span>
-                <button type="button" className="btn btn-danger text-[0.6rem]" onClick={() => void removeMember(m.id, m.displayName)}>
-                  Remove
-                </button>
-              </div>
-            ))}
             <div className="mt-4 flex flex-wrap gap-2">
               <button type="button" className="btn" onClick={() => void clearRolls()}>
                 Clear rolls
@@ -406,6 +489,52 @@ function SessionInner() {
         ) : null}
       </main>
     </MotionPage>
+  );
+}
+
+function MemberRow({
+  member,
+  isMe,
+  canManage,
+  onRole,
+  onTransfer,
+  onRemove,
+}: {
+  member: SessionMember;
+  isMe: boolean;
+  canManage: boolean;
+  onRole: (role: SessionRole) => void;
+  onTransfer: () => void;
+  onRemove: () => void;
+}) {
+  const isGm = member.role === "gm";
+  return (
+    <div className="flex flex-wrap justify-between items-center gap-2 py-2 border-b border-dotted border-[var(--hairline)]">
+      <span>
+        {member.displayName}
+        {isMe ? <span className="text-[var(--ink-dim)]"> (you)</span> : null}
+        <span className="ml-2 font-[family-name:var(--font-cinzel)] text-[0.6rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]">
+          {isGm ? "GM" : "Player"}
+        </span>
+      </span>
+      {canManage ? (
+        <span className="flex flex-wrap gap-2">
+          <button type="button" className="btn text-[0.6rem]" onClick={() => onRole(isGm ? "player" : "gm")}>
+            {isGm ? "Make player" : "Make co-GM"}
+          </button>
+          {!isMe ? (
+            <>
+              <button type="button" className="btn text-[0.6rem]" onClick={onTransfer}>
+                Hand over GM
+              </button>
+              <button type="button" className="btn btn-danger text-[0.6rem]" onClick={onRemove}>
+                Remove
+              </button>
+            </>
+          ) : null}
+        </span>
+      ) : null}
+    </div>
   );
 }
 

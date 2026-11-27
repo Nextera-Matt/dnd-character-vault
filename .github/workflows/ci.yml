@@ -29,6 +29,13 @@ jobs:
             node-path: tests/node_modules_cache/node_modules
           - name: Live sheet
             file: tests/derive.test.mjs
+          - name: Sessions and GM
+            file: tests/session-gm.test.js
+          - name: Combat edits
+            file: tests/combat-edit.test.js
+            node-path: tests/node_modules_cache/node_modules
+          - name: Migrations
+            file: tests/migrations.test.js
 
     steps:
       - uses: actions/checkout@v4
@@ -68,6 +75,15 @@ jobs:
       - name: session-live.js
         run: node -c session-live.js
 
+      - name: table-routes.js
+        run: node -c table-routes.js
+
+      - name: db.js and migrations.js
+        run: node -c db.js && node -c migrations.js
+
+      - name: deploy-server.sh
+        run: bash -n scripts/deploy-server.sh
+
   deploy:
     needs: [test, syntax]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -93,6 +109,18 @@ jobs:
       - name: Install sshpass
         run: sudo apt-get update && sudo apt-get install -y sshpass rsync
 
+      # Server first: if it fails and rolls back, the new web build never ships.
+      - name: Deploy the server files
+        env:
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export RSYNC_RSH="sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes"
+          sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "rm -rf /opt/dnd-app/.release && mkdir -p /opt/dnd-app/.release/scripts"
+          rsync -avz server.js db.js migrations.js table-routes.js session-live.js character-data.js default-template.js root@137.74.118.118:/opt/dnd-app/.release/
+          rsync -avz scripts/backup.js root@137.74.118.118:/opt/dnd-app/.release/scripts/
+          sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "bash -s" < scripts/deploy-server.sh
+
       - name: Copy the static export and sheet page
         env:
           SSHPASS: ${{ secrets.SSH_PASSWORD }}
@@ -102,4 +130,4 @@ jobs:
           sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "mkdir -p /opt/dnd-app/web/out /opt/dnd-app/public"
           rsync -avz --delete web/out/ root@137.74.118.118:/opt/dnd-app/web/out/
           rsync -avz public/sheet.html root@137.74.118.118:/opt/dnd-app/public/sheet.html
-          sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "chown -R rocky:rocky /opt/dnd-app/web/out /opt/dnd-app/public/sheet.html && systemctl restart dnd-app && systemctl is-active dnd-app"
+          sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "chown -R rocky:rocky /opt/dnd-app/web/out /opt/dnd-app/public/sheet.html && systemctl is-active dnd-app"

@@ -500,8 +500,27 @@ function resolveLayer(value, isAdmin) {
 }
 
 function registerTableRoutes(app, deps) {
-  const { requireAuth, isMember, isSessionAdmin, publish, plainText } = deps;
+  const { requireAuth, isMember, isSessionAdmin, publish, publishToGms, publishToPlayers, plainText } = deps;
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+  // Players only ever receive the active scene and the player layer.
+  function publishOnScene(sessionId, sceneId, event, gmLayer) {
+    const scene = db.prepare('SELECT active FROM scenes WHERE id = ?').get(sceneId);
+    if (!gmLayer && scene && scene.active === 1) publish(sessionId, event);
+    else publishToGms(sessionId, event);
+  }
+
+  function publishToken(sessionId, token) {
+    const gmLayer = token.layer === 'gm';
+    publishOnScene(sessionId, token.sceneId, { type: 'token', token }, gmLayer);
+    // A token moved onto the GM layer has to disappear for players who saw it.
+    if (gmLayer) publishToPlayers(sessionId, { type: 'token-removed', tokenId: token.id });
+  }
+
+  function publishScene(sessionId, scene, wasActive) {
+    if (scene.active || wasActive) publish(sessionId, { type: 'scene', scene });
+    else publishToGms(sessionId, { type: 'scene', scene });
+  }
 
   app.get('/api/media/:filename', requireAuth, (req, res) => {
     const filename = safeFilename(req.params.filename);
@@ -583,7 +602,7 @@ function registerTableRoutes(app, deps) {
       return insertedId(info);
     });
     const scene = sceneJson(db.prepare('SELECT * FROM scenes WHERE id = ?').get(create()));
-    publish(session.id, { type: 'scene', scene });
+    publishScene(session.id, scene, false);
     res.json({ scene });
   });
 
@@ -642,7 +661,7 @@ function registerTableRoutes(app, deps) {
     });
     save();
     const scene = sceneJson(db.prepare('SELECT * FROM scenes WHERE id = ?').get(existing.id));
-    publish(session.id, { type: 'scene', scene });
+    publishScene(session.id, scene, existing.active === 1);
     res.json({ scene });
   });
 
@@ -678,7 +697,7 @@ function registerTableRoutes(app, deps) {
       }
       if (existing.map_path && existing.map_path !== filename) removeUpload(existing.map_path);
       const scene = sceneJson(db.prepare('SELECT * FROM scenes WHERE id = ?').get(existing.id));
-      publish(session.id, { type: 'scene', scene });
+      publishScene(session.id, scene, false);
       res.json({ scene });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -737,7 +756,7 @@ function registerTableRoutes(app, deps) {
       visionRadius, lightBright, lightDim
     );
     const token = tokenJson(db.prepare('SELECT * FROM tokens WHERE id = ?').get(insertedId(info)));
-    publish(session.id, { type: 'token', token });
+    publishToken(session.id, token);
     res.json({ token });
   });
 
@@ -849,7 +868,7 @@ function registerTableRoutes(app, deps) {
     if (sets.length === 0) return res.status(400).json({ error: 'Nothing to update.' });
     db.prepare(`UPDATE tokens SET ${sets.join(', ')} WHERE id = ?`).run(...params, existing.id);
     const token = tokenJson(db.prepare('SELECT * FROM tokens WHERE id = ?').get(existing.id));
-    publish(session.id, { type: 'token', token });
+    publishToken(session.id, token);
     res.json({ token });
   });
 
@@ -893,7 +912,7 @@ function registerTableRoutes(app, deps) {
       'INSERT INTO walls (scene_id, x1, y1, x2, y2, door, open) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ).run(scene.id, x1, y1, x2, y2, door, open);
     const wall = wallJson(db.prepare('SELECT * FROM walls WHERE id = ?').get(insertedId(info)));
-    publish(session.id, { type: 'wall', wall });
+    publishOnScene(session.id, wall.sceneId, { type: 'wall', wall }, false);
     res.json({ wall });
   });
 
@@ -928,7 +947,7 @@ function registerTableRoutes(app, deps) {
     if (sets.length === 0) return res.status(400).json({ error: 'Nothing to update.' });
     db.prepare(`UPDATE walls SET ${sets.join(', ')} WHERE id = ?`).run(...params, existing.id);
     const wall = wallJson(db.prepare('SELECT * FROM walls WHERE id = ?').get(existing.id));
-    publish(session.id, { type: 'wall', wall });
+    publishOnScene(session.id, wall.sceneId, { type: 'wall', wall }, false);
     res.json({ wall });
   });
 
@@ -966,7 +985,7 @@ function registerTableRoutes(app, deps) {
       'INSERT INTO drawings (scene_id, user_id, layer, color, width, points) VALUES (?, ?, ?, ?, ?, ?)'
     ).run(scene.id, req.user.id, layerResult.layer, color, width, JSON.stringify(points));
     const drawing = drawingJson(db.prepare('SELECT * FROM drawings WHERE id = ?').get(insertedId(info)));
-    publish(session.id, { type: 'drawing', drawing });
+    publishOnScene(session.id, drawing.sceneId, { type: 'drawing', drawing }, drawing.layer === 'gm');
     res.json({ drawing });
   });
 
@@ -1001,7 +1020,7 @@ function registerTableRoutes(app, deps) {
     if (!polygon) return res.status(400).json({ error: 'polygon must be at least 3 [x, y] pairs.' });
     const info = db.prepare('INSERT INTO fog_reveals (scene_id, polygon) VALUES (?, ?)').run(scene.id, JSON.stringify(polygon));
     const fog = fogJson(db.prepare('SELECT * FROM fog_reveals WHERE id = ?').get(insertedId(info)));
-    publish(session.id, { type: 'fog', fog });
+    publishOnScene(session.id, fog.sceneId, { type: 'fog', fog }, false);
     res.json({ fog });
   });
 
@@ -1026,7 +1045,7 @@ function registerTableRoutes(app, deps) {
     const x = boundedReal(body.x, COORD_MIN, COORD_MAX);
     const y = boundedReal(body.y, COORD_MIN, COORD_MAX);
     if (x === null || y === null) return res.status(400).json({ error: 'x and y must be numbers.' });
-    publish(session.id, {
+    publishOnScene(session.id, scene.id, {
       type: 'ping',
       ping: {
         userId: req.user.id,
@@ -1292,7 +1311,7 @@ function registerTableRoutes(app, deps) {
       description,
       candidate: sawCandidate ? candidate : null,
     };
-    publish(session.id, { type: 'call-signal', signal });
+    publish(session.id, { type: 'call-signal', signal }, { userIds: [toUserId] });
     res.json({ ok: true });
   });
 

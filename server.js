@@ -8,8 +8,8 @@ const rateLimit = require('express-rate-limit');
 const path = require('path');
 const db = require('./db');
 const defaultTemplate = require('./default-template');
-const { mergeCharacterData, parseStoredCharacter, plainText, CONDITIONS_MAX } = require('./character-data');
-const { subscribe, publish } = require('./session-live');
+const { mergeCharacterData, applyCombatEdit, parseStoredCharacter, plainText, CONDITIONS_MAX } = require('./character-data');
+const { subscribe, publish, disconnect } = require('./session-live');
 const { registerTableRoutes } = require('./table-routes');
 
 const app = express();
@@ -75,9 +75,21 @@ function requireAuth(req, res, next) {
 function isMember(sessionId, userId) {
   return !!db.prepare('SELECT 1 FROM session_members WHERE session_id = ? AND user_id = ?').get(sessionId, userId);
 }
+// "Admin" in route names means a GM of that session. A session can have several.
 function isSessionAdmin(sessionId, userId) {
-  const s = db.prepare('SELECT created_by FROM sessions WHERE id = ?').get(sessionId);
-  return !!s && s.created_by === userId;
+  const row = db.prepare('SELECT role FROM session_members WHERE session_id = ? AND user_id = ?').get(sessionId, userId);
+  return !!row && row.role === 'gm';
+}
+function sessionGmIds(sessionId) {
+  return db.prepare("SELECT user_id FROM session_members WHERE session_id = ? AND role = 'gm'")
+    .all(sessionId)
+    .map(r => r.user_id);
+}
+function publishToGms(sessionId, event) {
+  publish(sessionId, event, { userIds: sessionGmIds(sessionId) });
+}
+function publishToPlayers(sessionId, event) {
+  publish(sessionId, event, { exceptUserIds: sessionGmIds(sessionId) });
 }
 function isSiteAdmin(user) {
   return user.role === 'site_admin';
@@ -93,6 +105,7 @@ function tableVitals(data) {
     ac: Number.isFinite(Number(v.ac)) ? Number(v.ac) : 10,
     hpCur: Number.isFinite(Number(v.hpCur)) ? Number(v.hpCur) : 0,
     hpMax: Number.isFinite(Number(v.hpMax)) ? Number(v.hpMax) : 0,
+    tempHp: Number.isFinite(Number(v.tempHp)) ? Math.max(0, Number(v.tempHp)) : 0,
     conditions: typeof v.conditions === 'string' ? v.conditions : '',
   };
 }
@@ -103,7 +116,8 @@ function publishCharacter(characterId) {
     FROM characters c JOIN users u ON u.id = c.user_id
     WHERE c.id = ?
   `).get(characterId);
-  if (!row) return;
+  if (!row || !isMember(row.session_id, row.user_id)) return;
+  const data = parseStoredCharacter(row.data, row.id);
   publish(row.session_id, {
     type: 'character',
     character: {
@@ -112,7 +126,10 @@ function publishCharacter(characterId) {
       updatedAt: row.updated_at,
       ownerId: row.user_id,
       ownerName: row.ownerName,
-      ...tableVitals(parseStoredCharacter(row.data, row.id)),
+      ...tableVitals(data),
+      // An open sheet merges these so its next save keeps a GM's combat edit.
+      slots: data ? data.slots : [],
+      resourcesUsed: data && data.vitals.resourcesUsed ? data.vitals.resourcesUsed : {},
     },
   });
 }
@@ -330,9 +347,11 @@ app.delete('/api/admin/characters/:id', requireAuth, requireSiteAdmin, (req, res
 
 app.get('/api/sessions', requireAuth, (req, res) => {
   const rows = db.prepare(`
-    SELECT s.id, s.name, s.created_by,
+    SELECT s.id, s.name, m.role,
       (SELECT COUNT(*) FROM session_members sm WHERE sm.session_id = s.id) AS memberCount,
-      (SELECT COUNT(*) FROM characters c WHERE c.session_id = s.id) AS characterCount
+      (SELECT COUNT(*) FROM characters c JOIN session_members cm
+        ON cm.session_id = c.session_id AND cm.user_id = c.user_id
+        WHERE c.session_id = s.id) AS characterCount
     FROM sessions s
     JOIN session_members m ON m.session_id = s.id
     WHERE m.user_id = ?
@@ -341,7 +360,7 @@ app.get('/api/sessions', requireAuth, (req, res) => {
   res.json({
     sessions: rows.map(r => ({
       id: r.id, name: r.name, memberCount: r.memberCount, characterCount: r.characterCount,
-      isAdmin: r.created_by === req.user.id,
+      isAdmin: r.role === 'gm',
     })),
   });
 });
@@ -351,52 +370,120 @@ app.post('/api/sessions', requireAuth, (req, res) => {
   const inviteCode = generateInviteCode();
   const info = db.prepare('INSERT INTO sessions (name, invite_code, created_by) VALUES (?, ?, ?)')
     .run(name, inviteCode, req.user.id);
-  db.prepare('INSERT INTO session_members (session_id, user_id) VALUES (?, ?)').run(info.lastInsertRowid, req.user.id);
+  db.prepare("INSERT INTO session_members (session_id, user_id, role) VALUES (?, ?, 'gm')").run(info.lastInsertRowid, req.user.id);
   res.json({ id: info.lastInsertRowid, name, inviteCode });
 });
+
+function sessionMembers(sessionId) {
+  return db.prepare(`
+    SELECT u.id, u.display_name AS displayName, sm.joined_at AS joinedAt, sm.role
+    FROM session_members sm JOIN users u ON u.id = sm.user_id
+    WHERE sm.session_id = ? ORDER BY sm.joined_at ASC
+  `).all(sessionId);
+}
 
 app.get('/api/sessions/:id', requireAuth, (req, res) => {
   const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(req.params.id);
   if (!s || !isMember(s.id, req.user.id)) return res.status(404).json({ error: 'Session not found.' });
-  const admin = s.created_by === req.user.id;
-  const payload = { id: s.id, name: s.name, isAdmin: admin };
-  if (admin) {
-    payload.inviteCode = s.invite_code;
-    payload.members = db.prepare(`
-      SELECT u.id, u.display_name AS displayName, sm.joined_at AS joinedAt
-      FROM session_members sm JOIN users u ON u.id = sm.user_id
-      WHERE sm.session_id = ? ORDER BY sm.joined_at ASC
-    `).all(s.id);
-  }
+  const admin = isSessionAdmin(s.id, req.user.id);
+  const payload = { id: s.id, name: s.name, isAdmin: admin, members: sessionMembers(s.id) };
+  if (admin) payload.inviteCode = s.invite_code;
   res.json(payload);
 });
 
-app.post('/api/sessions/:id/regenerate-code', requireAuth, (req, res) => {
+// Loads a session the caller runs. Non-members get 404 so ids are not probeable.
+function gmSession(req, res) {
   const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(req.params.id);
-  if (!s) return res.status(404).json({ error: 'Session not found.' });
-  if (s.created_by !== req.user.id) return res.status(403).json({ error: 'Only the session admin can do that.' });
+  if (!s || !isMember(s.id, req.user.id)) {
+    res.status(404).json({ error: 'Session not found.' });
+    return null;
+  }
+  if (!isSessionAdmin(s.id, req.user.id)) {
+    res.status(403).json({ error: 'Only a GM can do that.' });
+    return null;
+  }
+  return s;
+}
+
+function publishMembersChanged(sessionId) {
+  publish(sessionId, { type: 'members-changed' });
+}
+
+app.post('/api/sessions/:id/regenerate-code', requireAuth, (req, res) => {
+  const s = gmSession(req, res);
+  if (!s) return;
   const inviteCode = generateInviteCode();
   db.prepare('UPDATE sessions SET invite_code = ? WHERE id = ?').run(inviteCode, s.id);
   res.json({ inviteCode });
 });
 
 app.delete('/api/sessions/:id/members/:userId', requireAuth, (req, res) => {
-  const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(req.params.id);
-  if (!s) return res.status(404).json({ error: 'Session not found.' });
-  if (s.created_by !== req.user.id) return res.status(403).json({ error: 'Only the session admin can do that.' });
+  const s = gmSession(req, res);
+  if (!s) return;
   const targetId = Number(req.params.userId);
-  if (targetId === req.user.id) return res.status(400).json({ error: "Admins can't remove themselves." });
+  if (targetId === req.user.id) return res.status(400).json({ error: 'Use Leave session to remove yourself.' });
+  if (!isMember(s.id, targetId)) return res.status(404).json({ error: 'That player is not in this session.' });
   const removedCharacters = db.prepare('SELECT id FROM characters WHERE session_id = ? AND user_id = ?').all(s.id, targetId);
-  db.prepare('DELETE FROM characters WHERE session_id = ? AND user_id = ?').run(s.id, targetId);
-  db.prepare('DELETE FROM session_members WHERE session_id = ? AND user_id = ?').run(s.id, targetId);
+  db.transaction(() => {
+    db.prepare('DELETE FROM characters WHERE session_id = ? AND user_id = ?').run(s.id, targetId);
+    db.prepare('DELETE FROM session_members WHERE session_id = ? AND user_id = ?').run(s.id, targetId);
+  })();
+  disconnect(s.id, targetId);
   removedCharacters.forEach((c) => publishCharacterRemoved(s.id, c.id));
+  publishMembersChanged(s.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/sessions/:id/members/:userId/role', requireAuth, (req, res) => {
+  const s = gmSession(req, res);
+  if (!s) return;
+  const role = req.body && req.body.role;
+  if (role !== 'gm' && role !== 'player') return res.status(400).json({ error: 'Role must be gm or player.' });
+  const targetId = Number(req.params.userId);
+  const target = db.prepare('SELECT role FROM session_members WHERE session_id = ? AND user_id = ?').get(s.id, targetId);
+  if (!target) return res.status(404).json({ error: 'That player is not in this session.' });
+  if (target.role === 'gm' && role === 'player' && sessionGmIds(s.id).length <= 1) {
+    return res.status(409).json({ error: 'A session needs at least one GM. Make someone else GM first.' });
+  }
+  db.prepare('UPDATE session_members SET role = ? WHERE session_id = ? AND user_id = ?').run(role, s.id, targetId);
+  publishMembersChanged(s.id);
+  res.json({ ok: true, members: sessionMembers(s.id) });
+});
+
+app.post('/api/sessions/:id/transfer', requireAuth, (req, res) => {
+  const s = gmSession(req, res);
+  if (!s) return;
+  const targetId = boundedInt(req.body && req.body.userId, 1, Number.MAX_SAFE_INTEGER);
+  if (targetId === null) return res.status(400).json({ error: 'userId required.' });
+  if (targetId === req.user.id) return res.status(400).json({ error: 'You are already GM.' });
+  if (!isMember(s.id, targetId)) return res.status(404).json({ error: 'That player is not in this session.' });
+  db.transaction(() => {
+    db.prepare("UPDATE session_members SET role = 'gm' WHERE session_id = ? AND user_id = ?").run(s.id, targetId);
+    db.prepare("UPDATE session_members SET role = 'player' WHERE session_id = ? AND user_id = ?").run(s.id, req.user.id);
+    db.prepare('UPDATE sessions SET created_by = ? WHERE id = ?').run(targetId, s.id);
+  })();
+  publishMembersChanged(s.id);
+  res.json({ ok: true, members: sessionMembers(s.id) });
+});
+
+// Characters stay with their owner and reappear if they rejoin with the invite code.
+app.post('/api/sessions/:id/leave', requireAuth, (req, res) => {
+  const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(req.params.id);
+  if (!s || !isMember(s.id, req.user.id)) return res.status(404).json({ error: 'Session not found.' });
+  if (isSessionAdmin(s.id, req.user.id) && sessionGmIds(s.id).length <= 1) {
+    return res.status(409).json({ error: 'You are the only GM. Hand the role to someone before leaving.' });
+  }
+  const hidden = db.prepare('SELECT id FROM characters WHERE session_id = ? AND user_id = ?').all(s.id, req.user.id);
+  db.prepare('DELETE FROM session_members WHERE session_id = ? AND user_id = ?').run(s.id, req.user.id);
+  disconnect(s.id, req.user.id);
+  hidden.forEach((c) => publishCharacterRemoved(s.id, c.id));
+  publishMembersChanged(s.id);
   res.json({ ok: true });
 });
 
 app.delete('/api/sessions/:id', requireAuth, (req, res) => {
-  const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(req.params.id);
-  if (!s) return res.status(404).json({ error: 'Session not found.' });
-  if (s.created_by !== req.user.id) return res.status(403).json({ error: 'Only the session admin can do that.' });
+  const s = gmSession(req, res);
+  if (!s) return;
   db.prepare('DELETE FROM sessions WHERE id = ?').run(s.id); // cascades members + characters
   res.json({ ok: true });
 });
@@ -407,6 +494,7 @@ app.get('/api/vault', requireAuth, (req, res) => {
   const rows = db.prepare(`
     SELECT c.id, c.name, c.updated_at AS updatedAt, c.session_id AS sessionId, s.name AS sessionName
     FROM characters c JOIN sessions s ON s.id = c.session_id
+    JOIN session_members m ON m.session_id = c.session_id AND m.user_id = c.user_id
     WHERE c.user_id = ?
     ORDER BY c.updated_at DESC
   `).all(req.user.id);
@@ -421,6 +509,7 @@ app.get('/api/sessions/:id/characters', requireAuth, (req, res) => {
   const rows = db.prepare(`
     SELECT c.id, c.name, c.data, c.updated_at AS updatedAt, c.user_id AS ownerId, u.display_name AS ownerName
     FROM characters c JOIN users u ON u.id = c.user_id
+    JOIN session_members m ON m.session_id = c.session_id AND m.user_id = c.user_id
     WHERE c.session_id = ?
     ORDER BY c.updated_at DESC
   `).all(sessionId);
@@ -463,7 +552,9 @@ app.get('/api/characters/:id', requireAuth, (req, res) => {
     FROM characters c JOIN users u ON u.id = c.user_id JOIN sessions s ON s.id = c.session_id
     WHERE c.id = ?
   `).get(req.params.id);
-  if (!row || !isMember(row.session_id, req.user.id)) return res.status(404).json({ error: 'Character not found.' });
+  if (!row || !isMember(row.session_id, req.user.id) || !isMember(row.session_id, row.user_id)) {
+    return res.status(404).json({ error: 'Character not found.' });
+  }
   const data = parseStoredCharacter(row.data, row.id);
   if (!data) return res.status(500).json({ error: 'Character data could not be read.' });
   res.json({
@@ -634,21 +725,87 @@ app.patch('/api/characters/:id/vitals', requireAuth, (req, res) => {
   });
 });
 
+function postSessionMessage(sessionId, userId, text) {
+  const info = db.prepare(
+    'INSERT INTO session_messages (session_id, user_id, body) VALUES (?, ?, ?)'
+  ).run(sessionId, userId, text);
+  db.prepare(`
+    DELETE FROM session_messages
+    WHERE session_id = ? AND id NOT IN (
+      SELECT id FROM session_messages WHERE session_id = ? ORDER BY id DESC LIMIT 400
+    )
+  `).run(sessionId, sessionId);
+  const message = db.prepare(`
+    SELECT m.id, m.user_id AS userId, u.display_name AS displayName, m.body, m.created_at AS createdAt
+    FROM session_messages m
+    JOIN users u ON u.id = m.user_id
+    WHERE m.id = ?
+  `).get(info.lastInsertRowid);
+  if (message) publish(sessionId, { type: 'chat', message });
+  return message;
+}
+
+// Combat state for the owner or any GM of the session. A GM's change is written
+// to chat so the player sees what happened to their character.
+app.patch('/api/sessions/:id/characters/:characterId/combat', requireAuth, (req, res) => {
+  const sessionId = Number(req.params.id);
+  if (!isMember(sessionId, req.user.id)) return res.status(404).json({ error: 'Session not found.' });
+  const row = db.prepare('SELECT id, data, updated_at, user_id FROM characters WHERE id = ? AND session_id = ?')
+    .get(req.params.characterId, sessionId);
+  if (!row || !isMember(sessionId, row.user_id)) return res.status(404).json({ error: 'Character not found.' });
+  const owner = row.user_id === req.user.id;
+  const gm = isSessionAdmin(sessionId, req.user.id);
+  if (!owner && !gm) return res.status(403).json({ error: 'Only the owner or a GM can change this character.' });
+
+  const ifMatch = req.get('If-Match');
+  if (!ifMatch) return res.status(400).json({ error: 'If-Match required.' });
+  if (ifMatch !== row.updated_at) {
+    return res.status(409).json({ error: 'Character was saved elsewhere. Reload to continue.', updatedAt: row.updated_at });
+  }
+
+  const existing = parseStoredCharacter(row.data, row.id);
+  if (!existing) return res.status(500).json({ error: 'Character data could not be read.' });
+  const edit = applyCombatEdit(existing, req.body);
+  if (!edit.ok) return res.status(400).json({ error: edit.error });
+  const merged = mergeCharacterData(edit.data, existing);
+  if (!merged.ok) return res.status(400).json({ error: merged.error });
+
+  maybeSnapshot(row.id, row.data);
+  db.prepare("UPDATE characters SET data = ?, updated_at = datetime('now') WHERE id = ?")
+    .run(JSON.stringify(merged.data), row.id);
+  const updated = db.prepare('SELECT updated_at FROM characters WHERE id = ?').get(row.id);
+  publishCharacter(row.id);
+  const vitals = tableVitals(merged.data);
+  if (!owner) {
+    const hp = `${vitals.hpCur}/${vitals.hpMax}${vitals.tempHp ? ` +${vitals.tempHp} temp` : ''}`;
+    postSessionMessage(sessionId, req.user.id, plainText(`GM: ${merged.data.charName} ${edit.changes.join(', ')}. HP ${hp}`, 500));
+  }
+  res.json({ ok: true, updatedAt: updated.updated_at, ...vitals, slots: merged.data.slots, resourcesUsed: merged.data.vitals.resourcesUsed || {} });
+});
+
+const ROLL_SELECT = `
+  SELECT r.id, r.user_id AS userId, u.display_name AS displayName,
+    r.character_id AS characterId, c.name AS characterName,
+    r.label, r.detail, r.total, r.hidden, r.created_at AS createdAt
+  FROM session_rolls r
+  JOIN users u ON u.id = r.user_id
+  LEFT JOIN characters c ON c.id = r.character_id
+`;
+
+function rollJson(row) {
+  return { ...row, hidden: row.hidden === 1 };
+}
+
 app.get('/api/sessions/:id/rolls', requireAuth, (req, res) => {
   const sessionId = req.params.id;
   if (!isMember(sessionId, req.user.id)) return res.status(404).json({ error: 'Session not found.' });
-  const rolls = db.prepare(`
-    SELECT r.id, r.user_id AS userId, u.display_name AS displayName,
-      r.character_id AS characterId, c.name AS characterName,
-      r.label, r.detail, r.total, r.created_at AS createdAt
-    FROM session_rolls r
-    JOIN users u ON u.id = r.user_id
-    LEFT JOIN characters c ON c.id = r.character_id
-    WHERE r.session_id = ?
+  const gm = isSessionAdmin(sessionId, req.user.id);
+  const rolls = db.prepare(`${ROLL_SELECT}
+    WHERE r.session_id = ? AND (r.hidden = 0 OR ?)
     ORDER BY r.id DESC
     LIMIT 40
-  `).all(sessionId);
-  res.json({ rolls });
+  `).all(sessionId, gm ? 1 : 0);
+  res.json({ rolls: rolls.map(rollJson) });
 });
 
 app.post('/api/sessions/:id/rolls', requireAuth, (req, res) => {
@@ -661,6 +818,13 @@ app.post('/api/sessions/:id/rolls', requireAuth, (req, res) => {
   const detail = plainText(typeof body.detail === 'string' ? body.detail : '', 240);
   const total = boundedInt(body.total, -9999, 9999);
   if (total === null) return res.status(400).json({ error: 'Invalid roll total.' });
+  if (body.hidden !== undefined && typeof body.hidden !== 'boolean') {
+    return res.status(400).json({ error: 'hidden must be true or false.' });
+  }
+  const hidden = body.hidden === true;
+  if (hidden && !isSessionAdmin(sessionId, req.user.id)) {
+    return res.status(403).json({ error: 'Only a GM can roll in secret.' });
+  }
 
   let characterId = null;
   if (body.characterId !== undefined && body.characterId !== null && body.characterId !== '') {
@@ -673,20 +837,23 @@ app.post('/api/sessions/:id/rolls', requireAuth, (req, res) => {
   }
 
   const info = db.prepare(
-    'INSERT INTO session_rolls (session_id, user_id, character_id, label, detail, total) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(sessionId, req.user.id, characterId, label, detail, total);
+    'INSERT INTO session_rolls (session_id, user_id, character_id, label, detail, total, hidden) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(sessionId, req.user.id, characterId, label, detail, total, hidden ? 1 : 0);
 
-  const roll = db.prepare(`
-    SELECT r.id, r.user_id AS userId, u.display_name AS displayName,
-      r.character_id AS characterId, c.name AS characterName,
-      r.label, r.detail, r.total, r.created_at AS createdAt
-    FROM session_rolls r
-    JOIN users u ON u.id = r.user_id
-    LEFT JOIN characters c ON c.id = r.character_id
-    WHERE r.id = ?
-  `).get(info.lastInsertRowid);
+  const roll = rollJson(db.prepare(`${ROLL_SELECT} WHERE r.id = ?`).get(info.lastInsertRowid));
+  if (hidden) publishToGms(sessionId, { type: 'roll', roll });
+  else publish(sessionId, { type: 'roll', roll });
+  res.json({ roll });
+});
 
-  publish(sessionId, { type: 'roll', roll });
+app.post('/api/sessions/:id/rolls/:rollId/reveal', requireAuth, (req, res) => {
+  const s = gmSession(req, res);
+  if (!s) return;
+  const row = db.prepare(`${ROLL_SELECT} WHERE r.id = ? AND r.session_id = ?`).get(req.params.rollId, s.id);
+  if (!row) return res.status(404).json({ error: 'Roll not found.' });
+  if (row.hidden === 1) db.prepare('UPDATE session_rolls SET hidden = 0 WHERE id = ?').run(row.id);
+  const roll = rollJson({ ...row, hidden: 0 });
+  publish(s.id, { type: 'roll-revealed', roll });
   res.json({ roll });
 });
 
@@ -721,25 +888,8 @@ app.post('/api/sessions/:id/messages', requireAuth, (req, res) => {
   const text = plainText(typeof req.body?.body === 'string' ? req.body.body : '', 500);
   if (!text) return res.status(400).json({ error: 'Write a message first.' });
 
-  const info = db.prepare(
-    'INSERT INTO session_messages (session_id, user_id, body) VALUES (?, ?, ?)'
-  ).run(sessionId, req.user.id, text);
-  db.prepare(`
-    DELETE FROM session_messages
-    WHERE session_id = ? AND id NOT IN (
-      SELECT id FROM session_messages WHERE session_id = ? ORDER BY id DESC LIMIT 400
-    )
-  `).run(sessionId, sessionId);
-
-  const message = db.prepare(`
-    SELECT m.id, m.user_id AS userId, u.display_name AS displayName, m.body, m.created_at AS createdAt
-    FROM session_messages m
-    JOIN users u ON u.id = m.user_id
-    WHERE m.id = ?
-  `).get(info.lastInsertRowid);
+  const message = postSessionMessage(sessionId, req.user.id, text);
   if (!message) return res.status(500).json({ error: 'Message was not saved.' });
-
-  publish(sessionId, { type: 'chat', message });
   res.json({ message });
 });
 
@@ -766,7 +916,7 @@ app.get('/api/sessions/:id/events', requireAuth, (req, res) => {
   if (req.socket) req.socket.setTimeout(0);
   res.write(`event: ready\ndata: ${JSON.stringify({ type: 'ready' })}\n\n`);
 
-  const unsubscribe = subscribe(sessionId, res);
+  const unsubscribe = subscribe(sessionId, res, req.user.id);
   const ping = setInterval(() => {
     res.write(': ping\n\n');
   }, 25000);
@@ -777,7 +927,7 @@ app.get('/api/sessions/:id/events', requireAuth, (req, res) => {
 });
 
 // ---------- Table, handouts, and calls ----------
-registerTableRoutes(app, { requireAuth, isMember, isSessionAdmin, publish, plainText });
+registerTableRoutes(app, { requireAuth, isMember, isSessionAdmin, publish, publishToGms, publishToPlayers, plainText });
 
 // ---------- Static frontend ----------
 // Old bookmarks still use *.html query-string URLs. The Next UI lives at

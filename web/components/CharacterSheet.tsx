@@ -262,12 +262,17 @@ export default function CharacterSheet({ charId }: { charId: string }) {
       const character = message.character;
       if (!character || character.id !== Number(charId) || inFlight.current) return;
       const current = stateRef.current;
+      const tempHp = character.tempHp ?? 0;
       const sameVitals =
         !!current &&
         current.vitals.hpCur === character.hpCur &&
         current.vitals.hpMax === character.hpMax &&
         current.vitals.ac === character.ac &&
-        (current.vitals.conditions || "") === (character.conditions || "");
+        (current.vitals.tempHp ?? 0) === tempHp &&
+        (current.vitals.conditions || "") === (character.conditions || "") &&
+        (!character.slots || JSON.stringify(current.slots) === JSON.stringify(character.slots)) &&
+        (!character.resourcesUsed ||
+          JSON.stringify(current.vitals.resourcesUsed || {}) === JSON.stringify(character.resourcesUsed));
       if (ownerRef.current && sameVitals) {
         updatedAtRef.current = character.updatedAt;
         return;
@@ -278,12 +283,15 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           ? {
               ...prev,
               charName: ownerRef.current ? prev.charName : character.name,
+              slots: character.slots ?? prev.slots,
               vitals: {
                 ...prev.vitals,
                 ac: character.ac,
                 hpCur: character.hpCur,
                 hpMax: character.hpMax,
+                tempHp,
                 conditions: character.conditions,
+                resourcesUsed: character.resourcesUsed ?? prev.vitals.resourcesUsed,
               },
             }
           : prev,

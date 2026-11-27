@@ -172,6 +172,112 @@ function mergeCharacterData(incoming, existing) {
   return { ok: true, data: sanitizeCharacterData(data) };
 }
 
+const COMBAT_FIELDS = ['hpChange', 'hpCur', 'tempHp', 'conditions', 'slotsUsed', 'usesUsed'];
+const MAX_USE_KEYS = 20;
+
+function wholeNumber(value, min, max) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) return null;
+  return value;
+}
+
+function plainRecord(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+function slotTiers(slots) {
+  if (Array.isArray(slots)) return slots.map((tier) => ({ ...tier }));
+  const old = plainRecord(slots) || {};
+  return [{ level: 1, total: asNumber(old.total, 0), used: asNumber(old.used, 0) }];
+}
+
+// Combat state anyone running the fight may change: HP, temp HP, conditions,
+// and spent slots and uses. Everything else on the sheet stays owner-only.
+// hpChange is signed: damage comes off temp HP first, healing stops at max.
+// Returns { ok, data, changes } where changes are short phrases for the log.
+function applyCombatEdit(stored, body) {
+  const edit = plainRecord(body);
+  if (!edit) return { ok: false, error: 'Send the combat fields to change.' };
+  const unknown = Object.keys(edit).filter((key) => !COMBAT_FIELDS.includes(key));
+  if (unknown.length) return { ok: false, error: `Only combat fields can change here: ${unknown.join(', ')}.` };
+  if (!COMBAT_FIELDS.some((key) => hasOwnField(edit, key))) return { ok: false, error: 'No combat fields to update.' };
+  if (hasOwnField(edit, 'hpChange') && hasOwnField(edit, 'hpCur')) {
+    return { ok: false, error: 'Send hpChange or hpCur, not both.' };
+  }
+
+  const data = JSON.parse(JSON.stringify(stored));
+  const vitals = data.vitals;
+  const hpMax = Math.max(0, asNumber(vitals.hpMax, 0));
+  const changes = [];
+
+  if (hasOwnField(edit, 'hpChange')) {
+    const amount = wholeNumber(edit.hpChange, -9999, 9999);
+    if (amount === null || amount === 0) return { ok: false, error: 'hpChange must be a non-zero whole number.' };
+    const hpCur = asNumber(vitals.hpCur, 0);
+    if (amount < 0) {
+      const damage = -amount;
+      const temp = Math.max(0, asNumber(vitals.tempHp, 0));
+      const absorbed = Math.min(temp, damage);
+      vitals.tempHp = temp - absorbed;
+      vitals.hpCur = Math.max(0, hpCur - (damage - absorbed));
+      changes.push(`took ${damage}`);
+    } else {
+      vitals.hpCur = Math.min(hpMax, Math.max(0, hpCur) + amount);
+      changes.push(`healed ${amount}`);
+    }
+  }
+  if (hasOwnField(edit, 'hpCur')) {
+    const hpCur = wholeNumber(edit.hpCur, 0, 9999);
+    if (hpCur === null) return { ok: false, error: 'hpCur must be a whole number from 0 to 9999.' };
+    vitals.hpCur = Math.min(hpMax, hpCur);
+    changes.push('HP set');
+  }
+  if (hasOwnField(edit, 'tempHp')) {
+    const tempHp = wholeNumber(edit.tempHp, 0, 999);
+    if (tempHp === null) return { ok: false, error: 'tempHp must be a whole number from 0 to 999.' };
+    vitals.tempHp = tempHp;
+    changes.push(`temp HP ${tempHp}`);
+  }
+  if (hasOwnField(edit, 'conditions')) {
+    if (typeof edit.conditions !== 'string') return { ok: false, error: 'Conditions must be text.' };
+    vitals.conditions = plainText(edit.conditions, CONDITIONS_MAX);
+    changes.push(vitals.conditions ? `conditions: ${vitals.conditions}` : 'conditions cleared');
+  }
+  if (hasOwnField(edit, 'slotsUsed')) {
+    const wanted = plainRecord(edit.slotsUsed);
+    if (!wanted) return { ok: false, error: 'slotsUsed must map a slot level to the number spent.' };
+    const tiers = slotTiers(data.slots);
+    for (const [levelKey, value] of Object.entries(wanted)) {
+      const tier = tiers.find((item) => String(item.level) === levelKey);
+      if (!tier) return { ok: false, error: `This sheet has no level ${plainText(levelKey, 4)} slots.` };
+      const used = wholeNumber(value, 0, Math.max(0, asNumber(tier.total, 0)));
+      if (used === null) return { ok: false, error: `Level ${tier.level} slots spent must be from 0 to ${tier.total}.` };
+      tier.used = used;
+      changes.push(`level ${tier.level} slots ${used}/${tier.total} spent`);
+    }
+    data.slots = tiers;
+  }
+  if (hasOwnField(edit, 'usesUsed')) {
+    const wanted = plainRecord(edit.usesUsed);
+    if (!wanted) return { ok: false, error: 'usesUsed must map a feature name to the uses spent.' };
+    const entries = Object.entries(wanted);
+    if (entries.length > MAX_USE_KEYS) return { ok: false, error: `Send at most ${MAX_USE_KEYS} features at once.` };
+    const used = { ...(plainRecord(vitals.resourcesUsed) || {}) };
+    for (const [rawName, value] of entries) {
+      const name = plainText(rawName, 40);
+      const count = wholeNumber(value, 0, 99);
+      if (!name || count === null) return { ok: false, error: 'Feature uses must be whole numbers from 0 to 99.' };
+      used[name] = count;
+      changes.push(`${name} ${count} spent`);
+    }
+    vitals.resourcesUsed = used;
+  }
+  return { ok: true, data, changes };
+}
+
+function hasOwnField(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
 function parseStoredCharacter(raw, id) {
   try {
     const parsed = JSON.parse(raw);
@@ -186,6 +292,7 @@ function parseStoredCharacter(raw, id) {
 
 module.exports = {
   mergeCharacterData,
+  applyCombatEdit,
   sanitizeCharacterData,
   parseStoredCharacter,
   plainText,

@@ -26,6 +26,7 @@ function createTestDb(path = ':memory:') {
       session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+      role TEXT NOT NULL DEFAULT 'player',
       PRIMARY KEY (session_id, user_id)
     );
     CREATE TABLE IF NOT EXISTS characters (
@@ -51,7 +52,8 @@ function createTestDb(path = ':memory:') {
       label TEXT NOT NULL DEFAULT '',
       detail TEXT NOT NULL DEFAULT '',
       total INTEGER NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      hidden INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_session_rolls_session ON session_rolls(session_id, id);
     CREATE TABLE IF NOT EXISTS session_messages (

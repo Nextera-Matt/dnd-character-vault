@@ -6,6 +6,7 @@ import { TopBar } from "@/components/TopBar";
 import { CallBar } from "@/components/table/CallBar";
 import { TableLog } from "@/components/table/TableLog";
 import { ApiError, api } from "@/lib/api";
+import { sendCombatEdit, type CombatResult } from "@/lib/combat";
 import {
   asScene,
   asToken,
@@ -88,6 +89,7 @@ function TableInner() {
   const [fog, setFog] = useState<FogRecord[]>([]);
   const [handouts, setHandouts] = useState<HandoutRecord[]>([]);
   const [party, setParty] = useState<SessionCharacter[]>([]);
+  const [partyAmount, setPartyAmount] = useState("1");
   const [tool, setTool] = useState<ToolId>("select");
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
@@ -224,6 +226,9 @@ function TableInner() {
     });
     source.addEventListener("scene", () => {
       void load().catch((err: unknown) => console.error("Could not refresh the scene", err));
+    });
+    source.addEventListener("members-changed", () => {
+      void load().catch((err: unknown) => console.error("Could not refresh after a role change", err));
     });
     source.addEventListener("character", (ev) => {
       const message = read(ev);
@@ -506,6 +511,20 @@ function TableInner() {
     body.set("map", file);
     await api(`/api/sessions/${sessionId}/scenes/${scene.id}/map`, { method: "POST", body });
     await load();
+  }
+
+  async function partyHp(character: SessionCharacter, sign: 1 | -1) {
+    if (!sessionId) return;
+    const amount = Math.trunc(Number(partyAmount));
+    const size = Number.isFinite(amount) && amount > 0 ? Math.min(amount, 999) : 1;
+    try {
+      const saved: CombatResult = await sendCombatEdit(sessionId, character, { hpChange: sign * size });
+      setParty((prev) => prev.map((item) => (item.id === character.id ? { ...item, ...saved } : item)));
+      setError("");
+    } catch (err) {
+      console.error("Combat edit failed", { characterId: character.id, err });
+      setError(err instanceof ApiError ? err.message : "Could not update HP.");
+    }
   }
 
   async function addToken(character?: SessionCharacter) {
@@ -813,16 +832,41 @@ function TableInner() {
             </div>
           ) : null}
           <div>
-            <h2 className="mb-2 font-medium">Party</h2>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h2 className="font-medium">Party</h2>
+              {isAdmin || party.some((character) => character.isOwner) ? (
+                <label className="flex items-center gap-1 whitespace-nowrap text-sm text-[var(--ink-dim)]">
+                  HP amount
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    className="field-input w-14 text-center"
+                    value={partyAmount}
+                    onChange={(event) => setPartyAmount(event.target.value)}
+                  />
+                </label>
+              ) : null}
+            </div>
             {party.length === 0 ? <p className="text-sm text-[var(--ink-dim)]">No characters in this session yet.</p> : null}
             {party.map((character) => (
               <div key={character.id} className="mb-2 flex items-center gap-2 border-b border-[var(--hairline)] pb-2 text-sm">
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium">{character.name}</div>
                   <div className="text-[var(--ink-dim)]">
-                    {character.hpCur}/{character.hpMax} HP · AC {character.ac}
+                    {character.hpCur}/{character.hpMax} HP{character.tempHp ? ` +${character.tempHp}` : ""} · AC {character.ac}
                   </div>
                 </div>
+                {isAdmin || character.isOwner ? (
+                  <>
+                    <button type="button" className="btn" aria-label={`Damage ${character.name}`} onClick={() => void partyHp(character, -1)}>
+                      −
+                    </button>
+                    <button type="button" className="btn" aria-label={`Heal ${character.name}`} onClick={() => void partyHp(character, 1)}>
+                      +
+                    </button>
+                  </>
+                ) : null}
                 <a className="btn" href={`/sheet/?id=${character.id}`} target="_blank" rel="noreferrer">
                   Sheet
                 </a>
@@ -852,7 +896,7 @@ function TableInner() {
             ))}
           </div>
           </div>
-          {sessionId ? <TableLog sessionId={sessionId} /> : null}
+          {sessionId ? <TableLog sessionId={sessionId} isGm={isAdmin} /> : null}
         </aside>
       </div>
     </div>

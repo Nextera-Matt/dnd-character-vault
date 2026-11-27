@@ -1,5 +1,6 @@
 const Database = require('better-sqlite3');
 const path = require('path');
+const { migrate } = require('./migrations');
 
 const db = new Database(process.env.SQLITE_PATH || path.join(__dirname, 'data.sqlite'));
 db.pragma('journal_mode = WAL');
@@ -217,5 +218,7 @@ CREATE TABLE IF NOT EXISTS handout_viewers (
   PRIMARY KEY (handout_id, user_id)
 );
 `);
+
+migrate(db);
 
 module.exports = db;

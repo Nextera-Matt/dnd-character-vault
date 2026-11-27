@@ -15,11 +15,12 @@ type ChatMessage = {
 
 type LogTab = "chat" | "rolls";
 
-export function TableLog({ sessionId }: { sessionId: string }) {
+export function TableLog({ sessionId, isGm }: { sessionId: string; isGm: boolean }) {
   const [tab, setTab] = useState<LogTab>("chat");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [rolls, setRolls] = useState<SessionRoll[]>([]);
   const [draft, setDraft] = useState("");
+  const [secret, setSecret] = useState(false);
   const [error, setError] = useState("");
   const [unseen, setUnseen] = useState({ chat: 0, rolls: 0 });
   const tabRef = useRef<LogTab>("chat");
@@ -60,6 +61,16 @@ export function TableLog({ sessionId }: { sessionId: string }) {
       setRolls((prev) => (prev.some((item) => item.id === roll.id) ? prev : [...prev, roll].slice(-40)));
       if (tabRef.current !== "rolls") setUnseen((prev) => ({ ...prev, rolls: prev.rolls + 1 }));
     });
+    source.addEventListener("roll-revealed", (ev) => {
+      const roll = readEvent(ev)?.roll as SessionRoll | undefined;
+      if (!roll || typeof roll.id !== "number") return;
+      setRolls((prev) =>
+        prev.some((item) => item.id === roll.id)
+          ? prev.map((item) => (item.id === roll.id ? roll : item))
+          : [...prev, roll].sort((a, b) => a.id - b.id).slice(-40),
+      );
+      if (tabRef.current !== "rolls") setUnseen((prev) => ({ ...prev, rolls: prev.rolls + 1 }));
+    });
     source.addEventListener("chat-cleared", () => {
       setMessages([]);
       setUnseen((prev) => ({ ...prev, chat: 0 }));
@@ -94,7 +105,7 @@ export function TableLog({ sessionId }: { sessionId: string }) {
         show("rolls");
         await api(`/api/sessions/${sessionId}/rolls`, {
           method: "POST",
-          body: JSON.stringify({ label: rolled.formula, detail: rolled.detail, total: rolled.total }),
+          body: JSON.stringify({ label: rolled.formula, detail: rolled.detail, total: rolled.total, hidden: isGm && secret }),
         });
       } else {
         show("chat");
@@ -107,6 +118,17 @@ export function TableLog({ sessionId }: { sessionId: string }) {
       console.error("Could not send a table log line", err);
       setDraft(text);
       setError(err instanceof Error ? err.message : "Could not send that.");
+    }
+  }
+
+  async function reveal(roll: SessionRoll) {
+    setError("");
+    try {
+      const data = await api<{ roll: SessionRoll }>(`/api/sessions/${sessionId}/rolls/${roll.id}/reveal`, { method: "POST" });
+      setRolls((prev) => prev.map((item) => (item.id === data.roll.id ? data.roll : item)));
+    } catch (err: unknown) {
+      console.error("Could not reveal a roll", err);
+      setError(err instanceof Error ? err.message : "Could not reveal that roll.");
     }
   }
 
@@ -140,6 +162,14 @@ export function TableLog({ sessionId }: { sessionId: string }) {
                 {roll.label}
                 {roll.detail ? ` · ${roll.detail}` : ""}
               </span>
+              {roll.hidden ? (
+                <span className="mt-0.5 flex items-center gap-2 text-[0.7rem] text-[var(--veil)]">
+                  Secret: only GMs see this
+                  <button type="button" className="btn text-[0.6rem]" onClick={() => void reveal(roll)}>
+                    Reveal
+                  </button>
+                </span>
+              ) : null}
             </p>
           ))
         )}
@@ -164,6 +194,12 @@ export function TableLog({ sessionId }: { sessionId: string }) {
             }
           }}
         />
+        {isGm ? (
+          <label className="mt-1 flex items-center gap-2 text-[0.75rem] text-[var(--ink-dim)]">
+            <input type="checkbox" checked={secret} onChange={(event) => setSecret(event.target.checked)} />
+            Roll in secret (only GMs see it until revealed)
+          </label>
+        ) : null}
         {error ? <p className="mt-1 text-sm text-[var(--danger)]">{error}</p> : null}
       </form>
     </section>

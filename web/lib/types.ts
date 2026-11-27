@@ -117,7 +117,16 @@ export type SessionDetail = {
   name: string;
   isAdmin: boolean;
   inviteCode?: string;
-  members?: { id: number; displayName: string; joinedAt: string }[];
+  members: SessionMember[];
+};
+
+export type SessionRole = "gm" | "player";
+
+export type SessionMember = {
+  id: number;
+  displayName: string;
+  joinedAt: string;
+  role: SessionRole;
 };
 
 export type SessionCharacter = {
@@ -130,7 +139,11 @@ export type SessionCharacter = {
   ac: number;
   hpCur: number;
   hpMax: number;
+  tempHp?: number;
   conditions: string;
+  /** Sent on live character events only, not in the roster list. */
+  slots?: CharacterData["slots"];
+  resourcesUsed?: Record<string, number>;
 };
 
 export type SessionRoll = {
@@ -142,6 +155,8 @@ export type SessionRoll = {
   label: string;
   detail: string;
   total: number;
+  /** Only GMs ever receive a roll while this is true. */
+  hidden?: boolean;
   createdAt: string;
 };
 
