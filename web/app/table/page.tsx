@@ -52,6 +52,35 @@ type Camera = { x: number; y: number; scale: number };
 
 const MAP_SCALE_MIN = 0.2;
 const MAP_SCALE_MAX = 4;
+const MAP_NUDGE_PX = 96;
+
+function zoomCamera(cam: Camera, px: number, py: number, factor: number) {
+  const prev = cam.scale;
+  const next = Math.min(MAP_SCALE_MAX, Math.max(MAP_SCALE_MIN, prev * factor));
+  if (next === prev) return;
+  const worldX = (px - cam.x) / prev;
+  const worldY = (py - cam.y) / prev;
+  cam.scale = next;
+  cam.x = px - worldX * next;
+  cam.y = py - worldY * next;
+}
+
+function MapControl({ label, onHold, children }: { label: string; onHold: () => void; children: string }) {
+  return (
+    <button
+      type="button"
+      className="btn map-pad pointer-events-auto"
+      aria-label={label}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onHold();
+      }}
+    >
+      {children}
+    </button>
+  );
+}
 
 type MapSummary = { id: number; name: string; active: boolean; hasMap?: boolean };
 
@@ -724,18 +753,10 @@ function TableInner() {
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const rect = (canvasRef.current ?? map).getBoundingClientRect();
-      const cam = camera.current;
-      const prev = cam.scale;
       const factor = event.deltaY > 0 ? 0.9 : event.deltaY < 0 ? 1.1 : 1;
-      const next = Math.min(MAP_SCALE_MAX, Math.max(MAP_SCALE_MIN, prev * factor));
-      if (next === prev) return;
       const px = event.clientX - rect.left;
       const py = event.clientY - rect.top;
-      const worldX = (px - cam.x) / prev;
-      const worldY = (py - cam.y) / prev;
-      cam.scale = next;
-      cam.x = px - worldX * next;
-      cam.y = py - worldY * next;
+      zoomCamera(camera.current, px, py, factor);
     };
     const stopGesture = (event: Event) => {
       event.preventDefault();
@@ -749,6 +770,49 @@ function TableInner() {
       map.removeEventListener("gesturechange", stopGesture, { capture: true });
     };
   }, []);
+
+  function viewSize(): { width: number; height: number } {
+    const canvas = canvasRef.current;
+    return { width: canvas?.clientWidth ?? 800, height: canvas?.clientHeight ?? 600 };
+  }
+
+  function zoomBy(factor: number) {
+    const { width, height } = viewSize();
+    zoomCamera(camera.current, width / 2, height / 2, factor);
+  }
+
+  function nudge(x: number, y: number) {
+    camera.current.x += x;
+    camera.current.y += y;
+  }
+
+  function fitMap() {
+    const { width, height } = viewSize();
+    const bounds = mapBounds(sceneRef.current);
+    const pad = 24;
+    const scale = Math.min(
+      MAP_SCALE_MAX,
+      Math.max(MAP_SCALE_MIN, Math.min((width - pad * 2) / bounds.w, (height - pad * 2) / bounds.h)),
+    );
+    camera.current = {
+      scale,
+      x: (width - bounds.w * scale) / 2,
+      y: (height - bounds.h * scale) / 2,
+    };
+  }
+
+  function holdMapControl(action: () => void) {
+    action();
+    const repeat = window.setTimeout(() => {
+      const timer = window.setInterval(action, 70);
+      const stopRepeat = () => window.clearInterval(timer);
+      window.addEventListener("pointerup", stopRepeat, { once: true });
+      window.addEventListener("pointercancel", stopRepeat, { once: true });
+    }, 220);
+    const stop = () => window.clearTimeout(repeat);
+    window.addEventListener("pointerup", stop, { once: true });
+    window.addEventListener("pointercancel", stop, { once: true });
+  }
 
   async function saveGrid() {
     if (!sessionId || !scene) return;
@@ -853,6 +917,23 @@ function TableInner() {
               if (token?.characterId) window.open(`/sheet/?id=${token.characterId}`, "_blank", "noopener");
             }}
           />
+          <div className="pointer-events-none absolute bottom-3 right-3 z-10 flex items-end gap-2">
+            <div className="grid grid-cols-3 gap-1">
+              <span />
+              <MapControl label="Pan up" onHold={() => holdMapControl(() => nudge(0, MAP_NUDGE_PX))}>↑</MapControl>
+              <span />
+              <MapControl label="Pan left" onHold={() => holdMapControl(() => nudge(MAP_NUDGE_PX, 0))}>←</MapControl>
+              <MapControl label="Fit map" onHold={fitMap}>Fit</MapControl>
+              <MapControl label="Pan right" onHold={() => holdMapControl(() => nudge(-MAP_NUDGE_PX, 0))}>→</MapControl>
+              <span />
+              <MapControl label="Pan down" onHold={() => holdMapControl(() => nudge(0, -MAP_NUDGE_PX))}>↓</MapControl>
+              <span />
+            </div>
+            <div className="flex flex-col gap-1">
+              <MapControl label="Zoom in" onHold={() => holdMapControl(() => zoomBy(1.2))}>+</MapControl>
+              <MapControl label="Zoom out" onHold={() => holdMapControl(() => zoomBy(1 / 1.2))}>−</MapControl>
+            </div>
+          </div>
           {!scene ? (
             <div className="absolute inset-0 flex items-center justify-center">
               {isAdmin ? (

@@ -516,6 +516,14 @@ summary.btn::-webkit-details-marker {
   white-space: nowrap;
 }
 
+.map-pad {
+  display: grid;
+  width: 2.4rem;
+  height: 2.4rem;
+  place-items: center;
+  padding: 0;
+}
+
 .btn-danger:hover {
   border-color: var(--danger);
   color: var(--danger);
