@@ -1062,6 +1062,55 @@ function registerTableRoutes(app, deps) {
     res.json({ token: tokenJson(row, isAdmin) });
   });
 
+  // Subtracts a damage roll from an NPC token. The player who rolled can do it,
+  // and so can a GM. A character's HP stays on their sheet, which only a GM applies.
+  app.post('/api/sessions/:id/rolls/:rollId/apply', requireAuth, (req, res) => {
+    const session = memberSession(req, res, isMember);
+    if (!session) return;
+    const isAdmin = isSessionAdmin(session.id, req.user.id);
+    const roll = db.prepare('SELECT * FROM session_rolls WHERE id = ? AND session_id = ?').get(req.params.rollId, session.id);
+    if (!roll || (roll.hidden === 1 && !isAdmin)) return res.status(404).json({ error: 'Roll not found.' });
+    if (roll.kind !== 'damage' || roll.target_token_id == null || !(roll.total > 0)) {
+      return res.status(400).json({ error: 'Only a targeted damage roll can be applied.' });
+    }
+    if (!isAdmin && roll.user_id !== req.user.id) {
+      return res.status(403).json({ error: 'Only the player who rolled, or a GM, can apply that damage.' });
+    }
+    const existing = tokenInSession(roll.target_token_id, session.id);
+    if (!existing || (!isAdmin && existing.layer === 'gm')) return res.status(404).json({ error: 'Token not found.' });
+    if (existing.character_id != null) {
+      return res.status(400).json({ error: 'That target is a character. A GM applies that damage to their sheet.' });
+    }
+    const health = tokenHealthUpdate(existing, { hpChange: -roll.total }, session.id);
+    if (health.error) return res.status(400).json({ error: health.error });
+    if (health.sets.length === 0) return res.status(400).json({ error: 'Nothing to update.' });
+
+    let committed = false;
+    try {
+      committed = db.transaction(() => {
+        const marked = db.prepare('UPDATE session_rolls SET applied = 1 WHERE id = ? AND applied = 0').run(roll.id);
+        if (marked.changes !== 1) return false;
+        db.prepare(`UPDATE tokens SET ${health.sets.join(', ')} WHERE id = ?`).run(...health.params, existing.id);
+        return true;
+      })();
+    } catch (err) {
+      console.error('Could not apply damage', {
+        rollId: roll.id,
+        tokenId: existing.id,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return res.status(500).json({ error: 'Could not apply that damage.' });
+    }
+    if (!committed) return res.status(409).json({ error: 'That damage was already applied.' });
+
+    const row = db.prepare('SELECT * FROM tokens WHERE id = ?').get(existing.id);
+    publishToken(session.id, row);
+    const event = { type: 'roll-applied', rollId: roll.id };
+    if (roll.hidden === 1) publishToGms(session.id, event);
+    else publish(session.id, event);
+    res.json({ token: tokenJson(row, isAdmin) });
+  });
+
   app.delete('/api/sessions/:id/tokens/:tokenId', requireAuth, (req, res) => {
     const session = memberSession(req, res, isMember);
     if (!session) return;

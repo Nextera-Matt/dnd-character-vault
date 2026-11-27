@@ -164,6 +164,8 @@ export type SessionRoll = {
   kind?: RollKind;
   /** The token an attack or damage roll was aimed at. Null for players when they cannot see it. */
   targetTokenId?: number | null;
+  /** True once this damage roll has been subtracted from its target. */
+  applied?: boolean;
   createdAt: string;
 };
 

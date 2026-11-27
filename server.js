@@ -789,7 +789,7 @@ app.patch('/api/sessions/:id/characters/:characterId/combat', requireAuth, (req,
 const ROLL_SELECT = `
   SELECT r.id, r.user_id AS userId, u.display_name AS displayName,
     r.character_id AS characterId, c.name AS characterName,
-    r.label, r.detail, r.total, r.hidden, r.kind, r.target_token_id AS targetTokenId, r.created_at AS createdAt
+    r.label, r.detail, r.total, r.hidden, r.kind, r.applied, r.target_token_id AS targetTokenId, r.created_at AS createdAt
   FROM session_rolls r
   JOIN users u ON u.id = r.user_id
   LEFT JOIN characters c ON c.id = r.character_id
@@ -810,7 +810,7 @@ function visibleToken(tokenId, sessionId, gm) {
 }
 
 function rollJson(row) {
-  return { ...row, hidden: row.hidden === 1 };
+  return { ...row, hidden: row.hidden === 1, applied: row.applied === 1 };
 }
 
 // Players do not learn about tokens they cannot see, even by id.

@@ -52,7 +52,7 @@ test('existing tokens and rolls gain empty combat fields', () => {
   migrate(db);
   const token = db.prepare('SELECT npc_id, hp_cur, hp_max, conditions FROM tokens WHERE id = 7').get();
   assert.deepEqual({ ...token }, { npc_id: null, hp_cur: null, hp_max: null, conditions: '' });
-  const roll = db.prepare('SELECT kind, target_token_id FROM session_rolls WHERE id = 1').get();
-  assert.deepEqual({ ...roll }, { kind: 'check', target_token_id: null });
+  const roll = db.prepare('SELECT kind, target_token_id, applied FROM session_rolls WHERE id = 1').get();
+  assert.deepEqual({ ...roll }, { kind: 'check', target_token_id: null, applied: 0 });
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM encounters').get().n, 0);
 });

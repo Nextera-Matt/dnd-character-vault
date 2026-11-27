@@ -234,6 +234,70 @@ test('players can only target tokens they can see, and never learn hidden target
   playerStream.close();
 });
 
+test('the roller or a GM can apply damage to an NPC once', async () => {
+  const { gm, player, sessionId, sceneId, npcId, inviteCode } = await sceneWithNpc();
+  const wolf = await placeToken(gm, sessionId, sceneId, { npcId, name: 'Wolf' });
+  assert.equal(wolf.hpCur, 10);
+  const bystander = await newUser('Bystander');
+  assert.equal((await call(bystander, 'POST', '/api/join-session', { inviteCode })).status, 200);
+  const gmStream = await listen(gm, sessionId);
+
+  const roll = await call(player, 'POST', `/api/sessions/${sessionId}/rolls`, {
+    label: 'Scimitar damage → Wolf', detail: '1d6+2', total: 7, kind: 'damage', targetTokenId: wolf.id,
+  });
+  assert.equal(roll.status, 200);
+  assert.equal(roll.body.roll.applied, false);
+  const denied = await call(bystander, 'POST', `/api/sessions/${sessionId}/rolls/${roll.body.roll.id}/apply`);
+  assert.equal(denied.status, 403);
+  const untouched = (await call(gm, 'GET', `/api/sessions/${sessionId}/table`)).body.tokens.find((t) => t.id === wolf.id);
+  assert.equal(untouched.hpCur, 10);
+
+  const applied = await call(player, 'POST', `/api/sessions/${sessionId}/rolls/${roll.body.roll.id}/apply`);
+  assert.equal(applied.status, 200, JSON.stringify(applied.body));
+  assert.equal(applied.body.token.hpCur, undefined);
+  assert.equal(applied.body.token.hpState, 'bloodied');
+  const gmView = (await call(gm, 'GET', `/api/sessions/${sessionId}/table`)).body.tokens.find((t) => t.id === wolf.id);
+  assert.equal(gmView.hpCur, 3);
+  assert.equal(gmView.hpMax, 10);
+  const noticed = await gmStream.waitFor((e) => e.type === 'roll-applied' && e.rollId === roll.body.roll.id, 'roll-applied');
+  assert.equal(noticed.rollId, roll.body.roll.id);
+  const tokenEvent = gmStream.events.find((e) => e.type === 'token' && e.token && e.token.id === wolf.id && e.token.hpCur === 3);
+  assert.ok(tokenEvent);
+
+  const again = await call(gm, 'POST', `/api/sessions/${sessionId}/rolls/${roll.body.roll.id}/apply`);
+  assert.equal(again.status, 409);
+  const still = (await call(gm, 'GET', `/api/sessions/${sessionId}/table`)).body.tokens.find((t) => t.id === wolf.id);
+  assert.equal(still.hpCur, 3);
+  const listed = await call(player, 'GET', `/api/sessions/${sessionId}/rolls`);
+  assert.equal(listed.body.rolls.find((r) => r.id === roll.body.roll.id).applied, true);
+  assert.equal((await call(player, 'PATCH', `/api/sessions/${sessionId}/tokens/${wolf.id}`, { hpChange: -1 })).status, 403);
+  gmStream.close();
+});
+
+test('a GM can apply a player damage roll, and a character target is left alone', async () => {
+  const { gm, player, sessionId, sceneId, npcId } = await sceneWithNpc();
+  const wolf = await placeToken(gm, sessionId, sceneId, { npcId, name: 'Wolf' });
+  const character = await characterFor(player, sessionId, { ac: 16, hpCur: 20, hpMax: 24, conditions: '' });
+  const hero = await placeToken(player, sessionId, sceneId, { characterId: character.id, name: 'Vessa' });
+
+  const npcRoll = await call(player, 'POST', `/api/sessions/${sessionId}/rolls`, {
+    label: 'Bow damage → Wolf', detail: '1d8', total: 4, kind: 'damage', targetTokenId: wolf.id,
+  });
+  const byGm = await call(gm, 'POST', `/api/sessions/${sessionId}/rolls/${npcRoll.body.roll.id}/apply`);
+  assert.equal(byGm.status, 200, JSON.stringify(byGm.body));
+  assert.equal(byGm.body.token.hpCur, 6);
+
+  const sheetRoll = await call(player, 'POST', `/api/sessions/${sessionId}/rolls`, {
+    label: 'Bite damage → Vessa', detail: '1d6', total: 5, kind: 'damage', targetTokenId: hero.id,
+  });
+  assert.equal((await call(player, 'POST', `/api/sessions/${sessionId}/rolls/${sheetRoll.body.roll.id}/apply`)).status, 400);
+  assert.equal((await call(gm, 'POST', `/api/sessions/${sessionId}/rolls/${sheetRoll.body.roll.id}/apply`)).status, 400);
+  const sheet = await call(player, 'GET', `/api/characters/${character.id}`);
+  assert.equal(sheet.body.data.vitals.hpCur, 20);
+  const untargeted = await call(player, 'POST', `/api/sessions/${sessionId}/rolls`, { label: 'Loose', total: 3, kind: 'damage' });
+  assert.equal((await call(player, 'POST', `/api/sessions/${sessionId}/rolls/${untargeted.body.roll.id}/apply`)).status, 400);
+});
+
 // ---------- Linked tokens ----------
 
 test('a sheet save reaches every viewer as a character event the linked token reads', async () => {

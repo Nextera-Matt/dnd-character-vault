@@ -21,7 +21,7 @@ registerHooks({
   },
 });
 
-const { armorClass, castFromToken, damageFormula, tokenHealth, visionFromDarkvision } = await import("../web/lib/table-combat.ts");
+const { armorClass, castFromToken, damageApplyLabel, damageFormula, tokenHealth, visionFromDarkvision } = await import("../web/lib/table-combat.ts");
 const { mergeSpellFreeUses, resolveCast } = await import("../web/lib/sheet.ts");
 const require = createRequire(import.meta.url);
 const { applyCombatEdit } = require("../character-data.js");
@@ -45,6 +45,33 @@ test("a linked token reads HP and conditions from the latest sheet save", () => 
   assert.equal(afterSave.label, "6/24");
   assert.equal(afterSave.fraction, 0.25);
   assert.deepEqual(afterSave.conditions, ["Poisoned", "Prone"]);
+});
+
+function roll(extra = {}) {
+  return { kind: "damage", total: 7, userId: 4, applied: false, ...extra };
+}
+
+test("Apply is offered to the roller for an NPC and to a GM for any target with HP", () => {
+  const npc = { name: "Wolf", characterId: null, hpMax: null };
+  const known = { name: "Wolf", characterId: null, hpMax: 10 };
+  const hero = { name: "Vessa", characterId: 7, hpMax: null };
+  assert.equal(damageApplyLabel(roll(), npc, { isGm: false, meId: 4 }), "Apply 7 to Wolf");
+  assert.equal(damageApplyLabel(roll(), npc, { isGm: false, meId: 9 }), null);
+  assert.equal(damageApplyLabel(roll(), hero, { isGm: false, meId: 4 }), null);
+  assert.equal(damageApplyLabel(roll({ kind: "attack" }), npc, { isGm: false, meId: 4 }), null);
+  assert.equal(damageApplyLabel(roll({ total: 0 }), npc, { isGm: false, meId: 4 }), null);
+  assert.equal(damageApplyLabel(roll(), known, { isGm: true, meId: 1 }), "Apply 7 to Wolf");
+  assert.equal(damageApplyLabel(roll(), { name: "Pawn", characterId: null, hpMax: null }, { isGm: true, meId: 1 }), null);
+  assert.equal(damageApplyLabel(roll(), hero, { isGm: true, meId: 1 }), "Apply 7 to Vessa");
+  assert.equal(damageApplyLabel(roll({ applied: true }), known, { isGm: true, meId: 1 }), "Applied");
+  assert.equal(damageApplyLabel(roll(), known, { isGm: true, meId: 1 }, true), "Applied");
+});
+
+test("the map paints the HP label under the token", () => {
+  const source = readFileSync(new URL("../web/app/table/page.tsx", import.meta.url), "utf8");
+  assert.match(source, /ctx\.fillText\(health\.label,/);
+  assert.equal(tokenHealth(token({ hpCur: 4, hpMax: 11 }), []).label, "4/11");
+  assert.equal(tokenHealth(token({ hpState: "bloodied" }), []).label, "bloodied");
 });
 
 test("an NPC token shows numbers to a GM and a word to players", () => {

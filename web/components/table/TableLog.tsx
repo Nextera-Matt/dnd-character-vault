@@ -70,6 +70,11 @@ export function TableLog({
       setRolls((prev) => (prev.some((item) => item.id === roll.id) ? prev : [...prev, roll].slice(-40)));
       if (tabRef.current !== "rolls") setUnseen((prev) => ({ ...prev, rolls: prev.rolls + 1 }));
     });
+    source.addEventListener("roll-applied", (ev) => {
+      const rollId = Number(readEvent(ev)?.rollId);
+      if (!Number.isFinite(rollId)) return;
+      setRolls((prev) => prev.map((item) => (item.id === rollId ? { ...item, applied: true } : item)));
+    });
     source.addEventListener("roll-revealed", (ev) => {
       const roll = readEvent(ev)?.roll as SessionRoll | undefined;
       if (!roll || typeof roll.id !== "number") return;

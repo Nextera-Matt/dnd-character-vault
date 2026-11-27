@@ -56,6 +56,10 @@ function migrate(db) {
   if (!hasColumn(db, 'session_rolls', 'target_token_id')) {
     db.exec('ALTER TABLE session_rolls ADD COLUMN target_token_id INTEGER REFERENCES tokens(id) ON DELETE SET NULL');
   }
+  // Set once a damage roll has been subtracted from its target, so it cannot land twice.
+  if (!hasColumn(db, 'session_rolls', 'applied')) {
+    db.exec('ALTER TABLE session_rolls ADD COLUMN applied INTEGER NOT NULL DEFAULT 0');
+  }
 
   // One running encounter per session; entries follow their token.
   db.exec(`

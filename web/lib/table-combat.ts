@@ -2,7 +2,7 @@ import type { CombatEdit } from "./combat";
 import type { NpcRecord } from "./monsters";
 import { parseModifier, resolveCast } from "./sheet";
 import type { HpState, TokenRecord } from "./table-types";
-import type { SessionCharacter, SlotTier, SpellCard } from "./types";
+import type { SessionCharacter, SessionRoll, SlotTier, SpellCard } from "./types";
 
 export type TokenHealth = {
   /** 0..1 for the bar, or null when there is nothing to show. */
@@ -35,6 +35,23 @@ export function tokenHealth(token: TokenRecord, party: SessionCharacter[]): Toke
   }
   if (token.hpState) return { fraction: STATE_FRACTION[token.hpState], label: token.hpState, conditions };
   return { fraction: null, label: "", conditions };
+}
+
+// Button text under a damage roll, or null when this viewer cannot apply it.
+// A GM can apply any damage roll that has HP to land on. The player who rolled
+// can apply it to an NPC. Pending or already-applied rolls read "Applied".
+export function damageApplyLabel(
+  roll: Pick<SessionRoll, "kind" | "total" | "userId" | "applied">,
+  target: Pick<TokenRecord, "name" | "characterId" | "hpMax">,
+  viewer: { isGm: boolean; meId: number | null },
+  pending = false,
+): string | null {
+  const npc = target.characterId == null;
+  const allowed = viewer.isGm
+    ? target.characterId != null || target.hpMax !== null
+    : npc && viewer.meId != null && roll.userId === viewer.meId;
+  if (roll.kind !== "damage" || !(roll.total > 0) || !allowed) return null;
+  return pending || roll.applied ? "Applied" : `Apply ${roll.total} to ${target.name}`;
 }
 
 /** Token vision from a sheet's darkvision in feet. Grid cells are 5 ft. */

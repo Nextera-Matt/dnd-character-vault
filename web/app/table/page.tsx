@@ -685,7 +685,7 @@ function TableInner() {
   }
 
   async function applyDamage(roll: SessionRoll, target: TokenRecord) {
-    if (!sessionId || appliedRolls.has(roll.id)) return;
+    if (!sessionId || roll.applied || appliedRolls.has(roll.id)) return;
     setAppliedRolls((prev) => new Set(prev).add(roll.id));
     try {
       const character = target.characterId == null ? null : partyRef.current.find((item) => item.id === target.characterId);
@@ -693,10 +693,16 @@ function TableInner() {
         const saved: CombatResult = await sendCombatEdit(sessionId, character, { hpChange: -roll.total });
         setParty((prev) => prev.map((item) => (item.id === character.id ? { ...item, ...saved } : item)));
       } else {
-        await api(`/api/sessions/${sessionId}/tokens/${target.id}`, { method: "PATCH", body: JSON.stringify({ hpChange: -roll.total }) });
+        const saved = await api<{ token: Record<string, unknown> }>(`/api/sessions/${sessionId}/rolls/${roll.id}/apply`, { method: "POST" });
+        const next = asToken(saved.token);
+        setTokens((prev) => prev.map((item) => (item.id === next.id ? next : item)));
       }
       setError("");
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setError("");
+        return;
+      }
       console.error("Could not apply damage", { rollId: roll.id, tokenId: target.id, err });
       setAppliedRolls((prev) => {
         const next = new Set(prev);
@@ -1195,6 +1201,7 @@ function TableInner() {
                   party={party}
                   npcs={npcs}
                   isGm={isAdmin}
+                  meId={me?.id ?? null}
                   applied={appliedRolls.has(roll.id)}
                   onApply={(roll, target) => void applyDamage(roll, target)}
                 />
@@ -1338,6 +1345,7 @@ function drawToken(
 
 // HP bar under the token and condition initials above it.
 function drawHealth(ctx: CanvasRenderingContext2D, token: TokenRecord, radius: number, unit: number, health: TokenHealth) {
+  let labelTop = token.y + radius + 2 * unit;
   if (health.fraction !== null) {
     const width = radius * 2;
     const height = Math.max(4 * unit, radius / 6);
@@ -1347,6 +1355,14 @@ function drawHealth(ctx: CanvasRenderingContext2D, token: TokenRecord, radius: n
     ctx.fillRect(left, top, width, height);
     ctx.fillStyle = health.fraction > 0.5 ? "#8faf72" : health.fraction > 0 ? "#d4654f" : "#555";
     ctx.fillRect(left, top, width * health.fraction, height);
+    labelTop = top + height + 2 * unit;
+  }
+  if (health.label) {
+    ctx.fillStyle = "#f4f0e8";
+    ctx.font = `${Math.max(11 * unit, radius / 3.5)}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(health.label, token.x, labelTop);
   }
   if (health.conditions.length) {
     ctx.fillStyle = "#f4f0e8";
