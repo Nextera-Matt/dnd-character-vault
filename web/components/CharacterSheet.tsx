@@ -126,17 +126,32 @@ export default function CharacterSheet({ charId }: { charId: string }) {
     scheduleSave(state);
   }, [state]);
 
+  function sheetForSave(data: CharacterData): CharacterData {
+    const source = stateRef.current ?? data;
+    const attacks = Array.isArray(data.attacks) ? data.attacks : source.attacks;
+    const cantrips = Array.isArray(data.cantrips) ? data.cantrips : source.cantrips;
+    const prepared = Array.isArray(data.prepared) ? data.prepared : source.prepared;
+    const { attacks: _attacks, cantrips: _cantrips, prepared: _prepared, ...rest } = data;
+    return {
+      ...rest,
+      ...(Array.isArray(attacks) ? { attacks } : {}),
+      ...(Array.isArray(cantrips) ? { cantrips } : {}),
+      ...(Array.isArray(prepared) ? { prepared } : {}),
+    } as CharacterData;
+  }
+
   async function doSave(data: CharacterData) {
     if (inFlight.current) {
       saveTimer.current = setTimeout(() => void doSave(stateRef.current || data), 300);
       return;
     }
     inFlight.current = true;
+    const body = sheetForSave(data);
     try {
       const saved = await api<{ ok: boolean; updatedAt: string }>(`/api/characters/${charId}`, {
         method: "PUT",
         headers: updatedAtRef.current ? { "If-Match": updatedAtRef.current } : undefined,
-        body: JSON.stringify(data),
+        body: JSON.stringify(body),
       });
       if (saved.updatedAt) updatedAtRef.current = saved.updatedAt;
       setSaveLabel("saved");
@@ -290,8 +305,18 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
   function showPanel(next: SheetPanel) {
     setPage(next);
-    if (window.location.hash === `#${next}`) return;
-    history.pushState(null, "", `#${next}`);
+    const url = new URL(window.location.href);
+    if (url.hash === `#${next}`) return;
+    url.hash = next;
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    // Pass the existing history entry so Next.js does not treat a hash-only
+    // push as a new navigation and drop ?id=, which unmounts the sheet.
+    const current = window.history.state;
+    if (current && typeof current === "object") {
+      window.history.pushState(current, "", nextUrl);
+    } else {
+      window.history.pushState(null, "", nextUrl);
+    }
   }
 
   function showMode(next: "chronicle" | "table") {
