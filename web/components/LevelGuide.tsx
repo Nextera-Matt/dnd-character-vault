@@ -12,7 +12,6 @@ import {
   changedResources,
   choiceGaps,
   choiceOptions,
-  choiceSummary,
   ABILITY_LABEL,
   classById,
   classCatalog,
@@ -47,7 +46,7 @@ import {
   type ClassDef,
 } from "@/lib/classes";
 import { CharacterCreator } from "@/components/CharacterCreator";
-import { opensCreator, sheetNeedsCreation } from "@/lib/creation";
+import { opensCreator, sheetNeedsCreation, syncAutomaticTotals } from "@/lib/creation";
 import { abilityScore, characterLevel, detectSheetClass, fmtMod, mod, normalizeSlots, rollDie } from "@/lib/sheet";
 import { detectSheetSpecies, speciesExtraHp, speciesLevelEvent } from "@/lib/species";
 import type { CharacterData, SpellCard } from "@/lib/types";
@@ -286,15 +285,9 @@ export function ClassChoicePanel({
   const gaps = def && isOwner ? choiceGaps(def, choices, level) : [];
   const cantripCount = def && row?.cantrips != null ? countedSpells(def.id, def.name, data.cantrips || [], "cantrip").length : 0;
   const preparedCount = def && row?.prepared != null ? countedSpells(def.id, def.name, data.prepared || [], "prepared").length : 0;
-  const summary = choiceSummary(choices);
 
   return (
     <div className="guide-flow mx-auto mt-3 max-w-[860px] text-left">
-      {summary.length ? (
-        <p className="m-0 text-[var(--ink-dim)]">
-          {summary.join(" · ")}
-        </p>
-      ) : null}
       {isOwner && !def && blankStart ? (
         <div className="level-gain mt-3 p-4">
           <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-base mb-1">Species and class</h2>
@@ -503,10 +496,12 @@ export function LevelGuide({
     if (already && !showAsi) return;
     asiLock.current = true;
     onPatch((draft) => {
+      const previous = draft.abilities.map((ability) => ({ key: ability.key, score: ability.score }));
       const next = ensureChoices(draft);
       const result = applyAbilityIncrease(draft.abilities, next, to, increase, { another: already != null });
       if (!result.applied) return;
       draft.abilities = result.abilities;
+      syncAutomaticTotals(draft, previous);
     });
     setAsi("done");
   }

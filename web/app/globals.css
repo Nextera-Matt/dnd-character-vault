@@ -199,6 +199,18 @@ button {
   border-color: var(--gold);
 }
 
+/* Species, lineage, and invocations stay in the header flow under the subtitle and wrap inside the column. */
+.sheet-header-summary {
+  position: static;
+  display: block;
+  width: min(40rem, 100%);
+  margin: 0.85rem auto 0;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 /* Creation and level-up. Same vellum tokens. Cards stay in normal flow so notes cannot cover the buttons below. */
 .guide-flow {
   font-size: 1.05rem;

@@ -1,6 +1,7 @@
 import equipmentData from "../public/data/srd-equipment.json";
 import {
   ABILITY_LABEL,
+  classById,
   featuresForLevel,
   levelRow,
   type AbilityKey,
@@ -8,7 +9,8 @@ import {
   type ClassFeature,
 } from "./classes";
 import { gearCatalogFromEquipment, gearItemFromName, type GearItem } from "./gear";
-import { SKILL_LIST, abilityScore, fmtMod, mod } from "./sheet";
+import { speciesById, speciesClassSubtitle } from "./species";
+import { SKILL_LIST, abilityScore, characterLevel, derivedInit, derivedSkillVal, detectSheetClass, fmtMod, mod } from "./sheet";
 
 export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8] as const;
 
@@ -42,6 +44,7 @@ type EquipmentRow = {
   damage?: string;
   properties?: string;
   range?: string;
+  ac?: string;
 };
 
 const equipmentCatalog = gearCatalogFromEquipment(equipmentData);
@@ -289,14 +292,13 @@ export function creationProfile(classId: string): CreationProfile | undefined {
   return PROFILES[classId];
 }
 
-/** Class skill picks stay at the class count. A species skill is already granted, so it is not one of those picks. */
+/** The class list stays whole. A species skill is already proficient and does not remove names or lower the choose-N count. */
 export function classSkillOffer(profile: CreationProfile, granted: string[]): { count: number; options: string[]; grantedOnList: string[] } {
-  const taken = new Set(granted.map((name) => name.toLowerCase()));
   const base = profile.skills.length > 0 ? profile.skills : SKILL_LIST;
   const grantedOnList = granted.filter((name) => base.some((option) => option.toLowerCase() === name.toLowerCase()));
   return {
     count: profile.skillCount,
-    options: base.filter((name) => !taken.has(name.toLowerCase())),
+    options: [...base],
     grantedOnList,
   };
 }
@@ -368,27 +370,43 @@ export function applySavingThrows<T extends { key: string; save?: boolean }>(abi
 
 const PLACEHOLDER_SKILL = /^(skill|new skill)$/i;
 
-export function applySkillProficiencies<T extends { name: string; val?: string; proficient?: boolean; expertise?: boolean; override?: boolean }>(
-  skills: T[],
-  names: string[],
-): T[] {
+type SkillRow = {
+  name: string;
+  val?: string;
+  proficient?: boolean;
+  expertise?: boolean;
+  override?: boolean;
+  source?: string;
+};
+
+/** Every standard skill stays on the sheet. Placeholder rows are dropped. Extras the player added stay after the standard list. */
+export function ensureStandardSkills<T extends SkillRow>(skills: T[]): T[] {
+  const extras: T[] = [];
+  const byName = new Map<string, T>();
+  for (const skill of skills || []) {
+    const name = (skill.name || "").trim();
+    if (!name || PLACEHOLDER_SKILL.test(name)) continue;
+    const standard = SKILL_LIST.find((entry) => entry.toLowerCase() === name.toLowerCase());
+    if (!standard) {
+      extras.push(skill);
+      continue;
+    }
+    if (!byName.has(standard.toLowerCase())) byName.set(standard.toLowerCase(), { ...skill, name: standard });
+  }
+  const standardRows = SKILL_LIST.map((name) => {
+    const existing = byName.get(name.toLowerCase());
+    if (existing) return existing;
+    return { name, val: "+0", proficient: false, override: false } as T;
+  });
+  return [...standardRows, ...extras];
+}
+
+export function applySkillProficiencies<T extends SkillRow>(skills: T[], names: string[]): T[] {
   const chosen = new Set(names.map((name) => name.toLowerCase()));
-  const kept = skills.filter((skill) => {
-    const name = skill.name.trim();
-    if (!name || PLACEHOLDER_SKILL.test(name)) return false;
-    return !chosen.has(name.toLowerCase());
+  return ensureStandardSkills(skills).map((skill) => {
+    if (!chosen.has(skill.name.toLowerCase())) return skill;
+    return { ...skill, proficient: true, override: false };
   });
-  const marked = names.map((name) => {
-    const existing = skills.find((skill) => skill.name.toLowerCase() === name.toLowerCase());
-    return {
-      ...(existing || { name, val: "+0" }),
-      name,
-      val: existing?.val || "+0",
-      proficient: true,
-      override: false as const,
-    };
-  });
-  return [...marked, ...kept] as T[];
 }
 
 export function applyLanguages(current: string[], added: string[]): string[] {
@@ -498,6 +516,138 @@ export function applyStartingPackage(
     attacks.push(attack);
   }
   return { gear, attacks, gold: option.gold };
+}
+
+type ArmorSheet = {
+  subtitle?: string;
+  level?: unknown;
+  traits?: { title?: string; body?: string }[];
+  cantrips?: { tag?: string }[];
+  prepared?: { tag?: string }[];
+  choices?: { classId?: string; species?: string };
+  abilities?: { key: string; score: number }[];
+  gear?: unknown;
+  vitals: { ac: number; level?: unknown; prof?: number; init?: string; initOverride?: boolean };
+  skills?: SkillRow[];
+};
+
+function sheetClassId(data: ArmorSheet): string {
+  const detected = detectSheetClass(data);
+  return detected === "unknown" || detected === "ambiguous" ? "" : detected;
+}
+
+function namedGear(entry: unknown): { name: string; equipped: boolean } | null {
+  if (typeof entry === "string") {
+    const name = entry.trim();
+    return name ? { name, equipped: false } : null;
+  }
+  if (!entry || typeof entry !== "object" || !("name" in entry) || typeof entry.name !== "string") return null;
+  const name = entry.name.trim();
+  if (!name) return null;
+  return { name, equipped: "equipped" in entry && entry.equipped === true };
+}
+
+function wornPieces(gear: unknown): { armor: string | null; shield: boolean } {
+  const items = Array.isArray(gear) ? gear : [];
+  let armor: string | null = null;
+  let shield = false;
+  for (const entry of items) {
+    const row = namedGear(entry);
+    if (!row?.equipped) continue;
+    if (row.name.toLowerCase() === "shield") {
+      shield = true;
+      continue;
+    }
+    const equip = equipmentByName.get(row.name.toLowerCase());
+    if (equip?.kind === "armor" && !armor) armor = equip.name || row.name;
+  }
+  return { armor, shield };
+}
+
+function armorClassFromText(acText: string, dexMod: number): number | null {
+  const text = acText.trim();
+  const baseMatch = text.match(/^(\d+)/);
+  if (!baseMatch) return null;
+  let total = Number(baseMatch[1]);
+  if (/dex/i.test(text)) {
+    let bonus = dexMod;
+    const maxMatch = text.match(/max\s+(\d+)/i);
+    if (maxMatch) bonus = Math.min(bonus, Number(maxMatch[1]));
+    total += bonus;
+  }
+  return total;
+}
+
+/** Barbarian: 10 + Dex + Con, and a shield still counts. Monk: 10 + Dex + Wis, with no armor and no shield. */
+export function unarmoredDefenseAc(
+  classId: string,
+  abilities: { key: string; score: number }[],
+  gear: unknown,
+): number | null {
+  const worn = wornPieces(gear);
+  if (worn.armor) return null;
+  const dex = mod(abilityScore(abilities, "DEX"));
+  if (classId === "barbarian") return 10 + dex + mod(abilityScore(abilities, "CON")) + (worn.shield ? 2 : 0);
+  if (classId === "monk" && !worn.shield) return 10 + dex + mod(abilityScore(abilities, "WIS"));
+  return null;
+}
+
+/** At the end of creation, worn armor replaces the blank 10. Otherwise Unarmored Defense does. */
+export function applyCreationArmorClass(draft: ArmorSheet): void {
+  if (!draft.abilities) return;
+  const worn = wornPieces(draft.gear);
+  if (worn.armor) {
+    const row = equipmentByName.get(worn.armor.toLowerCase());
+    const base = row?.ac ? armorClassFromText(row.ac, mod(abilityScore(draft.abilities, "DEX"))) : null;
+    if (base != null) {
+      draft.vitals.ac = base + (worn.shield ? 2 : 0);
+      return;
+    }
+  }
+  const next = unarmoredDefenseAc(sheetClassId(draft), draft.abilities, draft.gear);
+  if (next != null) draft.vitals.ac = next;
+}
+
+/** A just-finished sheet still at level 1, AC 10, and no armor. Later characters keep the AC they saved. */
+export function repairCreationDefaultAc(draft: ArmorSheet): void {
+  if (Number(draft.vitals?.ac) !== 10) return;
+  if (characterLevel(draft) !== 1) return;
+  if (!draft.abilities || wornPieces(draft.gear).armor) return;
+  const next = unarmoredDefenseAc(sheetClassId(draft), draft.abilities, draft.gear);
+  if (next == null || next === 10) return;
+  draft.vitals.ac = next;
+}
+
+/**
+ * Ability edits and ability-score improvements rewrite automatic totals.
+ * An overridden skill is left alone. Unarmored AC updates only while it still matches the formula.
+ */
+export function syncAutomaticTotals(
+  draft: ArmorSheet & { abilities: { key: string; score: number }[] },
+  previousAbilities?: { key: string; score: number }[],
+): void {
+  const prof = Number(draft.vitals.prof) || 0;
+  for (const skill of draft.skills || []) {
+    if (skill.override !== false) continue;
+    skill.val = derivedSkillVal(draft.abilities, prof, skill);
+  }
+  if (draft.vitals.initOverride === false) draft.vitals.init = derivedInit(draft.abilities);
+  const before = previousAbilities ?? draft.abilities;
+  const classId = sheetClassId(draft);
+  const previousAc = unarmoredDefenseAc(classId, before, draft.gear);
+  if (previousAc == null || Number(draft.vitals.ac) !== previousAc) return;
+  const nextAc = unarmoredDefenseAc(classId, draft.abilities, draft.gear);
+  if (nextAc != null) draft.vitals.ac = nextAc;
+}
+
+/** Placeholder subtitle and a just-finished unarmored AC, plus any standard skills the creator omitted. */
+export function repairLoadedSheet<T extends ArmorSheet>(draft: T): T {
+  draft.skills = ensureStandardSkills(draft.skills || []);
+  const speciesName = speciesById(draft.choices?.species || "")?.name || "";
+  const className = classById(sheetClassId(draft))?.name || "";
+  if (typeof draft.subtitle === "string") draft.subtitle = speciesClassSubtitle(draft.subtitle, speciesName, className);
+  repairCreationDefaultAc(draft);
+  return draft;
 }
 
 const PLACEHOLDER_GEAR = /^(starting item|new item)$/i;

@@ -10,6 +10,8 @@ import { DiceTray, type AnnouncedRoll, type DiceHandle } from "@/components/Dice
 import { MotionPage } from "@/components/Motion";
 import { ThemeSwitcher } from "@/components/ThemeProvider";
 import { ApiError, api } from "@/lib/api";
+import { choiceSummary, readChoices } from "@/lib/classes";
+import { repairLoadedSheet, syncAutomaticTotals } from "@/lib/creation";
 import { applyCatalogToGear, normalizeGearList, type GearCatalog } from "@/lib/gear";
 import {
   LANGUAGE_LIST,
@@ -19,6 +21,7 @@ import {
   derivedInit,
   derivedSkillVal,
   detectSheetClass,
+  shownSkillModifier,
   fmtMod,
   initIsAuto,
   mod,
@@ -72,8 +75,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   function presentSheet(data: CharacterData): CharacterData {
     const loaded = loadedSheet(data);
     const catalog = gearCatalogRef.current;
-    if (!catalog) return loaded;
-    return { ...loaded, gear: applyCatalogToGear(loaded.gear, catalog) };
+    const geared = catalog ? { ...loaded, gear: applyCatalogToGear(loaded.gear, catalog) } : loaded;
+    return repairLoadedSheet(geared);
   }
 
   useEffect(() => {
@@ -255,6 +258,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
   const isOwner = payload.isOwner;
   const table = mode === "table";
+  const headerSummary = choiceSummary(readChoices(state.choices));
   const sheet = state;
   const slots = Array.isArray(sheet.slots) ? sheet.slots : normalizeSlots(sheet.slots);
   const spellNames = new Set(
@@ -480,6 +484,9 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         />
         ) : null}
         </div>
+        {headerSummary.length ? (
+          <p className="sheet-header-summary text-[var(--ink-dim)]">{headerSummary.join(" · ")}</p>
+        ) : null}
         <div className={`mx-auto flex flex-wrap items-center justify-center gap-3 ${table ? "mt-3 max-w-[920px]" : "mt-4 max-w-[640px]"}`}>
           <label
             className="inline-flex items-center gap-2 font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]"
@@ -631,7 +638,11 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                     disabled={!isOwner}
                     aria-label={`${a.key} score`}
                     value={a.score}
-                    onValue={(raw) => patch((d) => { d.abilities[i].score = Number(raw) || 0; })}
+                    onValue={(raw) => patch((d) => {
+                      const previous = d.abilities.map((ability) => ({ key: ability.key, score: ability.score }));
+                      d.abilities[i].score = Number(raw) || 0;
+                      syncAutomaticTotals(d, previous);
+                    })}
                   />
                   <div className="font-[family-name:var(--font-mono)] text-sm text-[var(--veil)]">{fmtMod(m)}</div>
                   <div className="mt-auto flex flex-col gap-1 pt-2">
@@ -665,7 +676,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mb-2">Skills</h3>
               {state.skills.map((sk, i) => {
                 const auto = skillIsAuto(sk);
-                const shown = auto ? derivedSkillVal(state.abilities, state.vitals.prof, sk) : sk.val;
+                const shown = shownSkillModifier(state.abilities, state.vitals.prof, sk);
                 return (
                 <div key={i} className="flex flex-nowrap items-center gap-2 min-w-0 py-1 border-b border-dotted border-[var(--hairline)]">
                   <AutocompleteInput

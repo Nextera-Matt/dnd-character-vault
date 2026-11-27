@@ -42,6 +42,11 @@ const {
   opensCreator,
   finishedCharacterName,
   acceptCharacterName,
+  ensureStandardSkills,
+  applySkillProficiencies,
+  applyCreationArmorClass,
+  repairLoadedSheet,
+  syncAutomaticTotals,
 } = creation;
 const {
   applySpeciesGrants,
@@ -53,7 +58,7 @@ const {
   speciesLevelEvent,
   wizardCantripNames,
 } = species;
-const { hasElvenLineage } = sheet;
+const { hasElvenLineage, SKILL_LIST, derivedSkillVal, shownSkillModifier } = sheet;
 
 function blankAbilities() {
   return ["STR", "DEX", "CON", "INT", "WIS", "CHA"].map((key) => ({ key, score: 10, save: false }));
@@ -202,7 +207,7 @@ test("choosing Human records the chosen skill as a species grant", () => {
   assert.equal(draft.choices.speciesSkills[0], "Perception");
   assert.equal(draft.vitals.speed, 30);
   assert.equal(draft.traits.some((trait) => trait.title === "Skillful" && /Perception/.test(trait.body)), true);
-  assert.equal(draft.subtitle, "Human Fighter &middot; Background");
+  assert.equal(draft.subtitle, "Human Fighter");
   assert.deepEqual(draft.abilities.map((ability) => ability.score), before);
 
   const refused = speciesSheet();
@@ -264,14 +269,14 @@ test("elf skill choice is only the three senses, and class skill count excludes 
   assert.equal(granted.skills.filter((skill) => skill.proficient).length, 1);
   assert.equal(granted.cantrips.some((spell) => spell.name === "Prestidigitation" && spell.tag === "Species · Elven Lineage"), true);
   assert.equal(countedSpells("sorcerer", "Sorcerer", granted.cantrips, "cantrip").length, 0);
-  assert.equal(granted.subtitle, "Elf Sorcerer &middot; Background");
+  assert.equal(granted.subtitle, "Elf Sorcerer");
 
   const fighter = creationProfile("fighter");
   const offer = classSkillOffer(fighter, ["Perception"]);
   assert.equal(offer.count, fighter.skillCount);
   assert.equal(offer.count, 2);
-  assert.equal(offer.options.includes("Perception"), false);
-  assert.equal(offer.options.length, fighter.skills.length - 1);
+  assert.equal(offer.options.includes("Perception"), true);
+  assert.equal(offer.options.length, fighter.skills.length);
   assert.deepEqual(offer.grantedOnList, ["Perception"]);
 });
 
@@ -355,4 +360,119 @@ test("ability suggestions follow that class's primary ability", () => {
   assert.equal(sorcery.second, "CHA");
   assert.match(sorcery.reason, /Charisma/);
   assert.match(sorcery.reason, /Sorcerer/);
+});
+
+function scoredAbilities(scores) {
+  return blankAbilities().map((ability) => ({ ...ability, score: scores[ability.key] ?? ability.score }));
+}
+
+test("a barbarian with no armor gets Unarmored Defense, and the template subtitle drops Background", () => {
+  const profile = creationProfile("barbarian");
+  assert.ok(profile);
+  const offer = classSkillOffer(profile, []);
+  assert.deepEqual(offer.options, ["Animal Handling", "Athletics", "Intimidation", "Nature", "Perception", "Survival"]);
+  assert.equal(offer.count, 2);
+
+  const draft = speciesSheet({
+    abilities: scoredAbilities({ STR: 16, DEX: 12, CON: 14 }),
+    gear: [],
+    choices: { classId: "barbarian" },
+    vitals: { ac: 10, speed: 30, prof: 2, level: 1, init: "+0", initOverride: false },
+  });
+  applySpeciesGrants(draft, { speciesId: "dragonborn", lineageId: "bronze" }, "Barbarian");
+  assert.equal(draft.subtitle, "Dragonborn Barbarian");
+  assert.equal(/\bBackground\b/.test(draft.subtitle), false);
+  applyCreationArmorClass(draft);
+  assert.equal(draft.vitals.ac, 13);
+
+  const monk = {
+    subtitle: "Human Monk",
+    choices: { classId: "monk" },
+    abilities: scoredAbilities({ DEX: 12, WIS: 14 }),
+    gear: [],
+    vitals: { ac: 10 },
+  };
+  applyCreationArmorClass(monk);
+  assert.equal(monk.vitals.ac, 13);
+
+  const fighter = creationProfile("fighter");
+  const mail = fighter.options.find((option) => option.id === "A");
+  const packed = applyStartingPackage(mail, scoredAbilities({ STR: 16, DEX: 12 }), 2);
+  const armored = {
+    subtitle: "Human Fighter",
+    choices: { classId: "fighter" },
+    abilities: scoredAbilities({ STR: 16, DEX: 12 }),
+    gear: packed.gear,
+    vitals: { ac: 10 },
+  };
+  applyCreationArmorClass(armored);
+  assert.equal(armored.vitals.ac, 16);
+
+  const loaded = repairLoadedSheet({
+    subtitle: "Dragonborn Barbarian &middot; Background",
+    choices: { species: "dragonborn", classId: "barbarian" },
+    abilities: scoredAbilities({ STR: 16, DEX: 12, CON: 14 }),
+    gear: [],
+    skills: [
+      { name: "Survival", val: "+0", proficient: true, override: false },
+      { name: "Intimidation", val: "+0", proficient: true, override: false },
+    ],
+    vitals: { ac: 10, level: 1, prof: 2 },
+  });
+  assert.equal(loaded.subtitle, "Dragonborn Barbarian");
+  assert.equal(loaded.vitals.ac, 13);
+  assert.equal(loaded.skills.filter((skill) => skill.name === "Acrobatics").length, 1);
+});
+
+test("barbarian creation keeps every standard skill and marks only the two chosen", () => {
+  const draft = speciesSheet({
+    abilities: scoredAbilities({ STR: 16, DEX: 12, CON: 14, CHA: 10, WIS: 10 }),
+    vitals: { speed: 30, prof: 2 },
+  });
+  applySpeciesGrants(draft, { speciesId: "dragonborn", lineageId: "bronze" }, "Barbarian");
+  assert.deepEqual(resolveSpeciesGrants({ speciesId: "dragonborn", lineageId: "bronze" }).skills, []);
+  draft.skills = applySkillProficiencies(draft.skills, ["Survival", "Intimidation"]);
+  for (const name of SKILL_LIST) {
+    assert.equal(draft.skills.some((skill) => skill.name === name), true, name);
+  }
+  const proficient = draft.skills.filter((skill) => skill.proficient).map((skill) => skill.name).sort();
+  assert.deepEqual(proficient, ["Intimidation", "Survival"]);
+  const acrobatics = draft.skills.find((skill) => skill.name === "Acrobatics");
+  assert.equal(acrobatics.proficient, false);
+  assert.equal(acrobatics.override, false);
+  assert.equal(derivedSkillVal(draft.abilities, draft.vitals.prof, acrobatics), "+1");
+  assert.equal(shownSkillModifier(draft.abilities, draft.vitals.prof, acrobatics), "+1");
+});
+
+test("raising Strength updates an automatic skill and an overridden skill stays put", () => {
+  const draft = {
+    subtitle: "Dragonborn Barbarian",
+    choices: { classId: "barbarian" },
+    abilities: scoredAbilities({ STR: 10, DEX: 12, CON: 14 }),
+    gear: [],
+    skills: ensureStandardSkills([
+      { name: "Athletics", val: "+0", proficient: false, override: false },
+      { name: "Intimidation", val: "+5", proficient: true, override: true },
+    ]),
+    vitals: { ac: 13, init: "+1", initOverride: false, prof: 2 },
+  };
+  const athletics = () => draft.skills.find((skill) => skill.name === "Athletics");
+  const intimidation = () => draft.skills.find((skill) => skill.name === "Intimidation");
+  assert.equal(shownSkillModifier(draft.abilities, draft.vitals.prof, athletics()), "+0");
+
+  const beforeStrength = draft.abilities.map((ability) => ({ key: ability.key, score: ability.score }));
+  draft.abilities.find((ability) => ability.key === "STR").score = 14;
+  syncAutomaticTotals(draft, beforeStrength);
+  assert.equal(athletics().val, "+2");
+  assert.equal(shownSkillModifier(draft.abilities, draft.vitals.prof, athletics()), "+2");
+  assert.equal(intimidation().val, "+5");
+  assert.equal(draft.vitals.ac, 13);
+
+  const beforeConstitution = draft.abilities.map((ability) => ({ key: ability.key, score: ability.score }));
+  draft.abilities.find((ability) => ability.key === "CON").score = 16;
+  syncAutomaticTotals(draft, beforeConstitution);
+  assert.equal(draft.vitals.ac, 14);
+  assert.equal(athletics().val, "+2");
+  assert.equal(intimidation().val, "+5");
+  assert.equal(shownSkillModifier(draft.abilities, draft.vitals.prof, intimidation()), "+5");
 });

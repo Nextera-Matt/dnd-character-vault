@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ABILITY_LABEL, classById, classCatalog, featChoices, readChoices, type CharacterChoices, type ClassDef } from "@/lib/classes";
 import {
   ABILITY_ORDER,
+  applyCreationArmorClass,
   applyLanguages,
   applySavingThrows,
   applySkillProficiencies,
@@ -745,8 +746,9 @@ export function CharacterCreator({
             <div className="chip-row">
               {offer.options.map((name) => {
                 const checked = skills.some((item) => item.toLowerCase() === name.toLowerCase());
+                const granted = offer.grantedOnList.some((skill) => skill.toLowerCase() === name.toLowerCase());
                 return (
-                  <button key={name} type="button" className="pick-chip" aria-pressed={checked} disabled={!checked && skills.length >= offer.count} onClick={() => toggleSkill(name)}>
+                  <button key={name} type="button" className="pick-chip" aria-pressed={checked} disabled={granted || (!checked && skills.length >= offer.count)} onClick={() => toggleSkill(name)}>
                     {name}
                   </button>
                 );
@@ -888,7 +890,19 @@ export function CharacterCreator({
 
       {finished ? (
         <div className="step-actions">
-          <button type="button" className="btn" onClick={() => { setContinued(true); onComplete?.(); }}>Continue to hit points</button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              onPatch((draft) => {
+                applyCreationArmorClass(draft);
+              });
+              setContinued(true);
+              onComplete?.();
+            }}
+          >
+            Continue to hit points
+          </button>
         </div>
       ) : null}
     </div>

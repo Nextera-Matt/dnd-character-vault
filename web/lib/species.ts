@@ -626,12 +626,29 @@ export function detectSheetSpecies(data: { subtitle?: string; choices?: { specie
   return hits.length === 1 ? hits[0] : undefined;
 }
 
+const SUBTITLE_PLACEHOLDERS = new Set(["Species", "Class", "Background"]);
+
+/** Fills the template subtitle. The untouched "Background" token is not a chosen background. */
 export function speciesClassSubtitle(current: string, speciesName: string, className: string): string {
   const raw = current || "";
-  if (!/\bSpecies\b/.test(raw) && !/\bClass\b/.test(raw)) return raw;
-  const head = speciesName && className ? `${speciesName} ${className}` : `${speciesName || "Species"} &middot; ${className || "Class"}`;
-  if (/\bBackground\b/.test(raw)) return `${head} &middot; Background`;
-  return head;
+  const parts = raw
+    .replace(/&middot;|&#183;|&nbsp;/gi, "·")
+    .split("·")
+    .map((part) => part.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim())
+    .filter((part) => part.length > 0);
+  if (!parts.some((part) => SUBTITLE_PLACEHOLDERS.has(part))) return raw;
+  const filled = parts
+    .filter((part) => part !== "Background")
+    .map((part) => {
+      if (part === "Species") return speciesName || "Species";
+      if (part === "Class") return className || "Class";
+      return part;
+    });
+  if (speciesName && className) {
+    const onlyIdentity = filled.every((part) => part === speciesName || part === className || part === `${speciesName} ${className}`);
+    if (onlyIdentity) return `${speciesName} ${className}`;
+  }
+  return filled.join(" &middot; ");
 }
 
 export function nextCreationStep(build: SpeciesBuild, classId: string, granted: boolean): string {

@@ -189,6 +189,16 @@ export function derivedSkillVal(
   return fmtMod(mod(abilityScore(abilities, abi)) + bonus);
 }
 
+/** Auto skills follow the ability. An overridden skill keeps the number the player typed. */
+export function shownSkillModifier(
+  abilities: { key: string; score: number }[],
+  prof: number,
+  skill: { name: string; val?: string; proficient?: boolean; expertise?: boolean; override?: boolean },
+): string {
+  if (skill.override === false) return derivedSkillVal(abilities, prof, skill);
+  return skill.val ?? "+0";
+}
+
 export function skillIsAuto(skill: { override?: boolean }): boolean {
   return skill.override === false;
 }
