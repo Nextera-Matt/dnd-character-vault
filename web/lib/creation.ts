@@ -4,13 +4,15 @@ import {
   classById,
   featuresForLevel,
   levelRow,
+  readChoices,
   type AbilityKey,
+  type CharacterChoices,
   type ClassDef,
   type ClassFeature,
 } from "./classes";
 import { gearCatalogFromEquipment, gearItemFromName, type GearItem } from "./gear";
 import { speciesById, speciesClassSubtitle } from "./species";
-import { SKILL_LIST, abilityScore, characterLevel, derivedInit, derivedSkillVal, detectSheetClass, fmtMod, mod } from "./sheet";
+import { SKILL_ABILITY, SKILL_LIST, abilityScore, characterLevel, derivedInit, derivedSkillVal, detectSheetClass, fmtMod, mod, parseModifier } from "./sheet";
 
 export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8] as const;
 
@@ -522,9 +524,9 @@ type ArmorSheet = {
   subtitle?: string;
   level?: unknown;
   traits?: { title?: string; body?: string }[];
-  cantrips?: { tag?: string }[];
-  prepared?: { tag?: string }[];
-  choices?: { classId?: string; species?: string };
+  cantrips?: { name?: string; tag?: string }[];
+  prepared?: { name?: string; tag?: string }[];
+  choices?: CharacterChoices;
   abilities?: { key: string; score: number }[];
   gear?: unknown;
   vitals: { ac: number; level?: unknown; prof?: number; init?: string; initOverride?: boolean };
@@ -640,9 +642,66 @@ export function syncAutomaticTotals(
   if (nextAc != null) draft.vitals.ac = nextAc;
 }
 
+// A missing `proficient` key was never set (early seeds omitted it). Explicit false is a choice and stays off.
+function proficiencyUnset(skill: SkillRow): boolean {
+  return skill.proficient == null;
+}
+
+function keenSenseSkills(traits: { title?: string; body?: string }[] | undefined): Set<string> {
+  const names = new Set<string>();
+  for (const trait of traits || []) {
+    const text = `${trait.title || ""}\n${trait.body || ""}`;
+    if (!/keen senses/i.test(text)) continue;
+    for (const skill of SKILL_LIST) {
+      const named = new RegExp(`keen senses\\s*\\(\\s*${skill}\\s*\\)`, "i").test(text);
+      const granted = new RegExp(`proficiency in ${skill}\\b`, "i").test(text);
+      if (named || granted) names.add(skill.toLowerCase());
+    }
+  }
+  return names;
+}
+
+function bonusIncludesProficiency(
+  skill: SkillRow,
+  abilities: { key: string; score: number }[] | undefined,
+  proficiency: number,
+): boolean {
+  if (!abilities?.length || proficiency <= 0) return false;
+  if (typeof skill.val !== "string" || !skill.val.trim()) return false;
+  const ability = SKILL_ABILITY[skill.name];
+  if (!ability) return false;
+  const diff = parseModifier(skill.val) - mod(abilityScore(abilities, ability));
+  return diff === proficiency || diff === proficiency * 2;
+}
+
+/** Sets proficiency only where the sheet already shows it and the flag was never stored. */
+function repairUnsetProficiencies(draft: ArmorSheet): void {
+  const proficiency = Number(draft.vitals?.prof) || 0;
+  const keen = keenSenseSkills(draft.traits);
+  for (const skill of draft.skills || []) {
+    if (!proficiencyUnset(skill)) continue;
+    const fromKeenSenses = keen.has(skill.name.toLowerCase());
+    const fromBonus = bonusIncludesProficiency(skill, draft.abilities, proficiency);
+    if (!fromKeenSenses && !fromBonus) continue;
+    skill.proficient = true;
+  }
+}
+
+/** Gives a filled sheet the choices object the level guide reads, without replacing picks already saved. */
+function repairChoiceStructure(draft: ArmorSheet): void {
+  const choices = readChoices(draft.choices);
+  const detected = sheetClassId(draft);
+  if (!choices.classId && detected) choices.classId = detected;
+  draft.choices = choices;
+}
+
 /** Placeholder subtitle and a just-finished unarmored AC, plus any standard skills the creator omitted. */
 export function repairLoadedSheet<T extends ArmorSheet>(draft: T): T {
   draft.skills = ensureStandardSkills(draft.skills || []);
+  if (!sheetNeedsCreation(draft)) {
+    repairUnsetProficiencies(draft);
+    repairChoiceStructure(draft);
+  }
   const speciesName = speciesById(draft.choices?.species || "")?.name || "";
   const className = classById(sheetClassId(draft))?.name || "";
   if (typeof draft.subtitle === "string") draft.subtitle = speciesClassSubtitle(draft.subtitle, speciesName, className);

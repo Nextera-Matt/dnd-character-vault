@@ -27,7 +27,7 @@ const creation = await import("../web/lib/creation.ts");
 const species = await import("../web/lib/species.ts");
 const sheet = await import("../web/lib/sheet.ts");
 
-const { classById, classCatalog, countedSpells, suggestAsi } = classes;
+const { classById, classCatalog, countedSpells, suggestAsi, choiceGaps } = classes;
 const {
   standardArray,
   rollAbilitySet,
@@ -475,4 +475,138 @@ test("raising Strength updates an automatic skill and an overridden skill stays 
   assert.equal(athletics().val, "+2");
   assert.equal(intimidation().val, "+5");
   assert.equal(shownSkillModifier(draft.abilities, draft.vitals.prof, intimidation()), "+5");
+});
+
+function caelricSeed() {
+  return {
+    charName: "Caelric Duskmere",
+    subtitle: "Elf Sorcerer &middot; Shadow Magic &middot; Sage",
+    vitals: { ac: 14, hpCur: 8, hpMax: 8, speed: 30, init: "+2", prof: 2, gold: 36 },
+    abilities: [
+      { key: "STR", score: 8, save: false },
+      { key: "DEX", score: 14, save: false },
+      { key: "CON", score: 15, save: true },
+      { key: "INT", score: 11, save: false },
+      { key: "WIS", score: 12, save: false },
+      { key: "CHA", score: 15, save: true },
+    ],
+    skills: [
+      { name: "Arcana", val: "+2" },
+      { name: "History", val: "+2" },
+      { name: "Insight", val: "+3" },
+      { name: "Persuasion", val: "+4" },
+      { name: "Perception", val: "+1" },
+      { name: "Stealth", val: "+2" },
+    ],
+    languages: ["Common", "Elvish", "Infernal"],
+    traits: [
+      { title: "Darkvision, Fey Ancestry, Keen Senses (Perception), Trance", body: "Standard Elf traits: Darkvision 60 ft, advantage on saves vs. being Charmed, proficiency in Perception, and the ability to trance instead of sleeping." },
+      { title: "Innate Sorcery", body: "Bonus action, 1 minute: advantage on spell attack rolls, +1 spell save DC. 2 uses, refills on Long Rest." },
+    ],
+    slots: { total: 2, used: 0 },
+    attacks: [{ name: "Spear", bonus: "+1", damage: "1d6" }],
+    cantrips: [
+      { name: "Fire Bolt", tag: "Sorcerer" },
+      { name: "Mage Hand", tag: "Magic Initiate" },
+      { name: "Prestidigitation", tag: "Elven Lineage" },
+    ],
+    prepared: [
+      { name: "Magic Missile", tag: "Sorcerer" },
+      { name: "Shield", tag: "Magic Initiate — free 1/rest" },
+    ],
+    gear: [
+      "Spear", "2 Daggers", "Arcane Focus — a shard of shadow-touched glass",
+    ],
+    quad: {
+      trait: "I narrate what I'm observing under my breath.",
+      ideal: "Knowledge.",
+      bond: "The shadow-touched tome that changed me is still out there.",
+      flaw: "I underestimate how much the power I channel has already changed me.",
+    },
+    backstoryHTML: "<p>I was an archivist.</p>",
+  };
+}
+
+test("a seeded sorcerer sheet gains class id, proficiency, and choices without touching gear, spells, or notes", () => {
+  const source = caelricSeed();
+  const gear = structuredClone(source.gear);
+  const cantrips = structuredClone(source.cantrips);
+  const prepared = structuredClone(source.prepared);
+  const attacks = structuredClone(source.attacks);
+  const traits = structuredClone(source.traits);
+  const quad = structuredClone(source.quad);
+  const backstory = source.backstoryHTML;
+  const vitals = structuredClone(source.vitals);
+  const slots = structuredClone(source.slots);
+  const languages = structuredClone(source.languages);
+
+  const loaded = repairLoadedSheet(source);
+  assert.equal(sheetNeedsCreation(loaded), false);
+  assert.equal(opensCreator(loaded, 0), false);
+  assert.equal(loaded.choices.classId, "sorcerer");
+  assert.equal(loaded.choices.subclass, "");
+  assert.deepEqual(loaded.choices.metamagic, []);
+  assert.deepEqual(loaded.choices.expertise, []);
+  assert.deepEqual(loaded.choices.picks, {});
+  const sorcerer = classById("sorcerer");
+  assert.deepEqual(choiceGaps(sorcerer, loaded.choices, 2).map((choice) => choice.id), ["metamagic"]);
+
+  for (const name of ["Arcana", "History", "Insight", "Persuasion", "Perception"]) {
+    const skill = loaded.skills.find((row) => row.name === name);
+    assert.equal(skill.proficient, true, name);
+    assert.equal(skill.expertise, undefined, name);
+  }
+  assert.equal(loaded.skills.find((row) => row.name === "Perception").val, "+1");
+  assert.equal(loaded.skills.find((row) => row.name === "Arcana").val, "+2");
+  assert.equal(loaded.skills.find((row) => row.name === "Stealth").proficient, undefined);
+  assert.equal(loaded.skills.filter((row) => row.name === "Arcana").length, 1);
+  assert.equal(loaded.skills.length, SKILL_LIST.length);
+
+  assert.deepEqual(loaded.gear, gear);
+  assert.deepEqual(loaded.cantrips, cantrips);
+  assert.deepEqual(loaded.prepared, prepared);
+  assert.deepEqual(loaded.attacks, attacks);
+  assert.deepEqual(loaded.traits, traits);
+  assert.deepEqual(loaded.quad, quad);
+  assert.equal(loaded.backstoryHTML, backstory);
+  assert.deepEqual(loaded.vitals, vitals);
+  assert.deepEqual(loaded.slots, slots);
+  assert.deepEqual(loaded.languages, languages);
+  assert.equal(loaded.subtitle, "Elf Sorcerer &middot; Shadow Magic &middot; Sage");
+
+  repairLoadedSheet(loaded);
+  assert.equal(loaded.skills.filter((row) => row.name === "Arcana").length, 1);
+  assert.equal(loaded.skills.length, SKILL_LIST.length);
+  assert.deepEqual(loaded.gear, gear);
+  assert.deepEqual(loaded.cantrips, cantrips);
+  assert.deepEqual(loaded.prepared, prepared);
+  assert.equal(loaded.skills.find((row) => row.name === "Perception").proficient, true);
+
+  loaded.skills.find((row) => row.name === "Arcana").proficient = false;
+  repairLoadedSheet(loaded);
+  assert.equal(loaded.skills.find((row) => row.name === "Arcana").proficient, false);
+  assert.equal(loaded.skills.filter((row) => row.name === "Persuasion").length, 1);
+
+  const kept = caelricSeed();
+  kept.skills.find((row) => row.name === "History").proficient = false;
+  kept.choices = { metamagic: [{ name: "Twinned Spell", gainedAt: 2 }] };
+  const again = repairLoadedSheet(kept);
+  assert.equal(again.skills.find((row) => row.name === "History").proficient, false);
+  assert.deepEqual(again.choices.metamagic, [{ name: "Twinned Spell", gainedAt: 2 }]);
+  assert.equal(again.choices.classId, "sorcerer");
+  repairLoadedSheet(again);
+  assert.deepEqual(again.choices.metamagic, [{ name: "Twinned Spell", gainedAt: 2 }]);
+  assert.equal(again.gear.length, gear.length);
+
+  const savedClass = caelricSeed();
+  savedClass.choices = { classId: "wizard" };
+  assert.equal(repairLoadedSheet(savedClass).choices.classId, "wizard");
+
+  const ambiguous = caelricSeed();
+  ambiguous.subtitle = "Fighter and Wizard";
+  assert.equal(repairLoadedSheet(ambiguous).choices.classId, "");
+
+  const blank = repairLoadedSheet(blankSheet({ vitals: { ac: 10, prof: 2 } }));
+  assert.equal(sheetNeedsCreation(blank), true);
+  assert.equal(blank.choices, undefined);
 });
