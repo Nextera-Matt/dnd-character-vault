@@ -16,9 +16,9 @@
   --gold: #d4a054;
   --gold-dim: #8c6840;
   --veil: #3a342c;
-  --glow-a: transparent;
-  --glow-b: transparent;
-  --glow-c: transparent;
+  --glow-a: rgba(232, 148, 60, 0.2);
+  --glow-b: rgba(150, 42, 28, 0.26);
+  --glow-c: rgba(80, 24, 14, 0.22);
   --hairline: #3a3832;
   --ok: #8faf72;
   --danger: #d4654f;
@@ -33,6 +33,9 @@
   --gold: #8a4b24;
   --gold-dim: #6e5330;
   --veil: #c8bfb0;
+  --glow-a: rgba(186, 142, 78, 0.22);
+  --glow-b: rgba(140, 100, 55, 0.12);
+  --glow-c: rgba(110, 80, 40, 0.1);
   --hairline: #d4cdc2;
   --ok: #2f6b3a;
   --danger: #9c3a2c;
@@ -101,6 +104,15 @@ button {
 :root[data-theme="scriptorium"] .ambient-grain,
 :root[data-theme="candlehall"] .ambient-grain {
   opacity: 0.04;
+}
+
+.ambient-motes {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .ambient-grain {
@@ -801,18 +813,19 @@ summary.btn::-webkit-details-marker {
   100% { transform: rotateX(360deg) rotateY(180deg); }
 }
 
-/* Flat backdrop behind the page — texture and light only, no scene, no icons. */
+/* Flat backdrop behind the page — hearth light and a vignette. Motes are the canvas. */
 .room-mark {
   position: fixed;
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  /* Ember Veil: ember bed along the bottom, sparse ash motes, dark corners. */
   background:
-    radial-gradient(rgba(255, 190, 110, 0.5) 1px, transparent 1.6px) 12% 22% / 240px 240px no-repeat,
-    radial-gradient(rgba(255, 150, 70, 0.4) 1px, transparent 1.6px) 78% 30% / 300px 300px no-repeat,
-    radial-gradient(ellipse 62% 20% at 50% 102%, rgba(230, 110, 40, 0.4), rgba(140, 40, 25, 0.18) 55%, transparent 75%),
-    radial-gradient(ellipse 120% 90% at 50% 40%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+    radial-gradient(ellipse 70% 22% at 50% 104%, rgba(230, 110, 40, 0.34), rgba(140, 40, 25, 0.12) 55%, transparent 76%),
+    radial-gradient(ellipse 120% 90% at 50% 40%, transparent 52%, rgba(0, 0, 0, 0.5) 100%);
+}
+
+:root[data-theme="vellum"] .room-mark {
+  background: radial-gradient(ellipse 120% 90% at 50% 42%, transparent 48%, rgba(90, 60, 28, 0.16) 100%);
 }
 
 /* Scriptorium: an illuminated page — gilt frame, foxed edges, no ruled lines. */
