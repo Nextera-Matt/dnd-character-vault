@@ -75,13 +75,15 @@ export default function VaultPage() {
   return (
     <MotionPage>
       <TopBar name={me?.displayName} isSiteAdmin={me?.isSiteAdmin} />
-      <main className="max-w-[760px] mx-auto px-6 pb-16">
+      <main className="mx-auto grid max-w-[1120px] gap-10 px-6 pb-16 lg:grid-cols-2">
+        <section>
         <div className="mt-8 mb-3 flex items-center justify-between gap-3">
-          <h1 className="text-lg font-semibold">Sessions</h1>
+          <h1 className="display-name text-4xl">Vault</h1>
           <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
             New session
           </button>
         </div>
+        <h2 className="mb-3 text-sm font-semibold">Sessions</h2>
         {createdInvite ? (
           <div className="surface mb-4 flex flex-wrap items-center gap-3 px-4 py-3">
             <span>Invite code</span>
@@ -102,11 +104,11 @@ export default function VaultPage() {
             You are not in any sessions yet. Ask your GM for an invite code, or start your own.
           </p>
         ) : (
-          <ul className="surface divide-y divide-[var(--hairline)]">
+          <ul className="flex flex-col gap-3">
             {sessions.map((s) => (
-              <li key={s.id} className="flex items-center gap-4 px-4 py-3">
+              <li key={s.id} className="surface flex items-center gap-4 px-4 py-4">
                 <div className="min-w-0 flex-1">
-                  <div className="font-medium">{s.name}</div>
+                  <div className="display-name text-2xl">{s.name}</div>
                   <div className="text-sm text-[var(--ink-dim)]">
                     {s.isAdmin ? "GM" : "Player"} · {s.memberCount} member{s.memberCount === 1 ? "" : "s"} ·{" "}
                     {s.characterCount} character{s.characterCount === 1 ? "" : "s"}
@@ -139,7 +141,7 @@ export default function VaultPage() {
 
         <div className="flex gap-3 mt-6">
           <input
-            className="flex-1 bg-[var(--bg-raised)] border border-[var(--hairline)] px-3 py-2"
+            className="field-input flex-1"
             placeholder="Have another invite code? Enter it here"
             value={invite}
             onChange={(e) => setInvite(e.target.value)}
@@ -149,30 +151,33 @@ export default function VaultPage() {
           </button>
         </div>
         <p className="text-[var(--danger)] text-sm mt-2">{joinError}</p>
+        </section>
 
-        <h2 className="text-lg font-semibold mt-10 mb-3">Characters</h2>
+        <section>
+        <h2 className="mb-3 mt-8 text-sm font-semibold lg:mt-[4.5rem]">Characters</h2>
         {characters.length === 0 ? (
           <p className="text-[var(--ink-dim)] py-6">No characters yet. Open a session to start one.</p>
         ) : (
-          <ul className="surface divide-y divide-[var(--hairline)]">
+          <ul className="flex flex-col gap-3">
             {characters.map((c) => (
-              <li key={c.id} className="flex items-center gap-4 px-4 py-3">
-                <div className="min-w-0 flex-1">
-                  <div className="font-medium">{c.name}</div>
-                  <div className="text-sm text-[var(--ink-dim)]">
-                    {c.sessionName} · updated {utcStamp(c.updatedAt).toLocaleString()}
-                  </div>
+              <li key={c.id} className="surface px-4 py-4">
+                <div className="display-name text-2xl">{c.name}</div>
+                <div className="mt-1 text-sm text-[var(--ink-dim)]">
+                  {c.sessionName} · updated {utcStamp(c.updatedAt).toLocaleString()}
                 </div>
-                <button type="button" className="btn" onClick={() => router.push(`/sheet/?id=${c.id}`)}>
-                  Open
-                </button>
-                <button type="button" className="btn btn-danger" onClick={() => void deleteCharacter(c)}>
-                  Delete
-                </button>
+                <div className="mt-3 flex items-center gap-3">
+                  <button type="button" className="btn" onClick={() => router.push(`/sheet/?id=${c.id}`)}>
+                    Open
+                  </button>
+                  <button type="button" className="text-sm text-[var(--ink-dim)] underline" onClick={() => void deleteCharacter(c)}>
+                    Delete
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
         )}
+        </section>
       </main>
     </MotionPage>
   );

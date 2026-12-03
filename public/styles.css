@@ -1,7 +1,7 @@
 :root{
-  --bg:#0d0908; --bg-raised:#1e130e; --parchment:#efe3cc; --parchment-dim:#bfa582;
-  --amber:#e8a84c; --amber-dim:#9a6528; --violet:#6e2c28; --violet-glow:#4a2018;
-  --oxide:#c4543c; --hairline:#4a2c1e; --ok:#8aaa62;
+  --bg:#121110; --bg-raised:#1a1816; --parchment:#f2ede4; --parchment-dim:#a69f95;
+  --amber:#c87d55; --amber-dim:#8c6848; --violet:#2e2a26; --violet-glow:#1a1816;
+  --oxide:#d4654f; --hairline:#2e2a26; --ok:#8faf72;
 }
 
 /* Same rooms as the Next.js themes. Older saved ids still match. */
@@ -34,14 +34,15 @@
 html{ scroll-behavior:smooth; }
 body{
   margin:0; min-height:100vh;
-  background:radial-gradient(ellipse 900px 500px at 50% -10%, var(--violet-glow) 0%, transparent 60%), var(--bg);
-  background-size:200% 200%, auto;
-  animation:theme-drift 16s ease-in-out infinite;
-  color:var(--parchment); font-family:'EB Garamond', serif; font-size:18px; line-height:1.65;
+  background:var(--bg);
+  color:var(--parchment); font-family:Inter, sans-serif; font-size:15px; line-height:1.5;
+  font-variant-numeric:tabular-nums;
   -webkit-font-smoothing:antialiased;
 }
 .mono{ font-family:'JetBrains Mono', monospace; }
-h1,h2,h3,.display{ font-family:'Cinzel', serif; font-weight:600; letter-spacing:0.03em; color:var(--amber); margin:0; }
+h1,h2,h3,.display{ font-family:Inter, sans-serif; font-weight:600; letter-spacing:-0.02em; color:var(--parchment); margin:0; }
+.display-name{ font-family:Newsreader, Georgia, serif; font-weight:500; letter-spacing:-0.02em; color:var(--parchment); }
+.shard{ display:none; }
 a{ color:inherit; }
 ::selection{ background:var(--violet); color:var(--parchment); }
 
@@ -62,12 +63,12 @@ input[type="text"], input[type="number"], input[type="password"]{
 input:focus{ outline:none; border-bottom-color:var(--amber); background:rgba(201,151,60,0.06); }
 
 button, .btn{
-  font-family:'Cinzel', serif; font-size:0.72rem; letter-spacing:0.08em; text-transform:uppercase;
-  background:none; border:1px solid var(--hairline); color:var(--parchment-dim);
-  padding:0.6rem 1.1rem; cursor:pointer; transition:color 0.15s, border-color 0.15s;
+  font-family:Inter, sans-serif; font-size:0.8125rem; letter-spacing:0; text-transform:none;
+  background:var(--bg-raised); border:1px solid var(--hairline); border-radius:4px; color:var(--parchment);
+  padding:0.4rem 0.75rem; cursor:pointer; transition:color 0.15s, border-color 0.15s, background 0.15s;
 }
-button:hover, .btn:hover{ border-color:var(--amber-dim); color:var(--amber); }
-button.primary{ border-color:var(--amber-dim); color:var(--amber); }
+button:hover, .btn:hover{ border-color:var(--amber-dim); }
+button.primary{ background:var(--amber); border-color:var(--amber); color:#1a120c; }
 button.danger:hover{ border-color:var(--oxide); color:var(--oxide); }
 button:disabled{ opacity:0.4; cursor:default; }
 
@@ -76,15 +77,15 @@ button:disabled{ opacity:0.4; cursor:default; }
   padding:2rem 1.5rem;
 }
 .card{
-  background:var(--bg-raised); border:1px solid var(--hairline); padding:2.5rem;
+  background:var(--bg-raised); border:1px solid var(--hairline); border-radius:8px; padding:2.5rem;
   max-width:420px; width:100%;
 }
 .card h1{ font-size:1.6rem; text-align:center; margin-bottom:0.4rem; }
 .card .sub{ text-align:center; color:var(--parchment-dim); font-style:italic; font-size:0.95rem; margin-bottom:2rem; }
 .field{ margin-bottom:1.3rem; }
 .field label{
-  display:block; font-family:'Cinzel', serif; font-size:0.65rem; letter-spacing:0.1em;
-  text-transform:uppercase; color:var(--amber-dim); margin-bottom:0.4rem;
+  display:block; font-family:Inter, sans-serif; font-size:0.68rem; letter-spacing:0.05em;
+  text-transform:uppercase; color:var(--parchment-dim); margin-bottom:0.4rem;
 }
 .card button.primary{ width:100%; padding:0.8rem; margin-top:0.5rem; }
 .toggle-link{
@@ -100,7 +101,7 @@ button:disabled{ opacity:0.4; cursor:default; }
   border-bottom:1px solid var(--hairline); display:flex; align-items:center; justify-content:space-between;
   padding:0.9rem 1.5rem; flex-wrap:wrap; gap:0.6rem;
 }
-.topbar .brand{ font-family:'Cinzel', serif; font-size:0.85rem; letter-spacing:0.08em; text-transform:uppercase; }
+.topbar .brand{ font-family:Inter, sans-serif; font-size:0.95rem; font-weight:600; letter-spacing:-0.02em; }
 .topbar .right{ display:flex; align-items:center; gap:0.8rem; font-size:0.85rem; color:var(--parchment-dim); }
 #saveStatus{ font-family:'JetBrains Mono', monospace; font-size:0.68rem; color:var(--parchment-dim); opacity:0.8; }
 #saveStatus.saved{ color:var(--ok); }
@@ -108,17 +109,17 @@ button:disabled{ opacity:0.4; cursor:default; }
 /* Character list */
 .char-grid{ max-width:760px; margin:3rem auto; padding:0 1.5rem; display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:1rem; }
 .char-card{
-  background:var(--bg-raised); border:1px solid var(--hairline); padding:1.4rem; position:relative;
+  background:var(--bg-raised); border:1px solid var(--hairline); border-radius:8px; padding:1.4rem; position:relative;
   display:flex; flex-direction:column; gap:0.5rem; min-height:120px;
 }
-.char-card h3{ font-size:1.05rem; }
+.char-card h3{ font-family:Newsreader, Georgia, serif; font-size:1.35rem; font-weight:500; }
 .char-card .updated{ font-size:0.78rem; color:var(--parchment-dim); margin-top:auto; }
 .char-card .actions{ display:flex; gap:0.5rem; }
 .char-card .actions button{ flex:1; font-size:0.62rem; padding:0.4rem; }
 .new-char-card{
   border:1px dashed var(--hairline); display:flex; align-items:center; justify-content:center;
-  color:var(--parchment-dim); font-family:'Cinzel', serif; font-size:0.85rem; letter-spacing:0.06em;
-  text-transform:uppercase; cursor:pointer; min-height:120px;
+  color:var(--parchment-dim); font-family:Inter, sans-serif; font-size:0.85rem; letter-spacing:0;
+  text-transform:none; cursor:pointer; min-height:120px; border-radius:8px;
 }
 .new-char-card:hover{ border-color:var(--amber-dim); color:var(--amber); }
 .empty-msg{ text-align:center; color:var(--parchment-dim); padding:3rem 1.5rem; font-style:italic; }

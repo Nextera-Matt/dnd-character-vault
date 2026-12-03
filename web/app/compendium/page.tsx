@@ -82,9 +82,9 @@ export default function CompendiumPage() {
   return (
     <MotionPage>
       <TopBar backHref="/vault/" backLabel="My Vault" />
-      <main className="max-w-[820px] mx-auto px-6 py-8 pb-16">
-        <h1 className="font-[family-name:var(--font-cinzel)] text-center text-[var(--gold)] text-3xl">Compendium</h1>
-        <p className="text-center text-[var(--ink-dim)] text-sm mb-6">Spells, magic items, weapons, armor, and gear from the SRD 5.2.1</p>
+      <main className="mx-auto max-w-[1120px] px-6 py-8 pb-16">
+        <h1 className="text-3xl font-semibold">Compendium</h1>
+        <p className="mb-6 text-sm text-[var(--ink-dim)]">Spells, magic items, weapons, armor, and gear from the SRD 5.2.1</p>
         <div className="flex gap-2 mb-4 flex-wrap">
           {(["spells", "items", "weapons", "armor", "gear"] as const).map((name) => (
             <button key={name} type="button" className={`btn flex-1 ${tab === name ? "btn-primary" : ""}`} onClick={() => { setTab(name); setQ(""); setOpen(null); }}>
@@ -93,7 +93,7 @@ export default function CompendiumPage() {
           ))}
         </div>
         <input
-          className="w-full bg-[var(--bg-raised)] border border-[var(--hairline)] px-4 py-3 mb-3"
+          className="field-input mb-3"
           placeholder="Search by name…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -147,7 +147,7 @@ export default function CompendiumPage() {
           ? (list as SrdSpell[]).map((s) => (
               <article key={s.name} className="surface mb-2">
                 <button type="button" className="w-full text-left px-4 py-3 flex justify-between" onClick={() => setOpen(open === s.name ? null : s.name)}>
-                  <span className="font-[family-name:var(--font-cinzel)] text-[var(--gold)]">{s.name}</span>
+                  <span className="font-semibold">{s.name}</span>
                   <span className="font-[family-name:var(--font-mono)] text-[0.68rem] uppercase text-[var(--veil)]">
                     {s.level === 0 ? "Cantrip" : `Lvl ${s.level}`} · {s.school}
                   </span>
@@ -170,7 +170,7 @@ export default function CompendiumPage() {
           ? (list as SrdItem[]).map((it) => (
               <article key={it.name} className="surface mb-2">
                 <button type="button" className="w-full text-left px-4 py-3 flex justify-between" onClick={() => setOpen(open === it.name ? null : it.name)}>
-                  <span className="font-[family-name:var(--font-cinzel)] text-[var(--gold)]">{it.name}</span>
+                  <span className="font-semibold">{it.name}</span>
                   <span className="font-[family-name:var(--font-mono)] text-[0.68rem] uppercase text-[var(--veil)]">
                     {it.rarity}
                     {it.requiresAttunement ? " · Attunement" : ""}
@@ -190,7 +190,7 @@ export default function CompendiumPage() {
           : (list as SrdEquipment[]).map((entry) => (
               <article key={`${entry.kind}-${entry.name}`} className="surface mb-2">
                 <button type="button" className="w-full text-left px-4 py-3 flex justify-between gap-3" onClick={() => setOpen(open === entry.name ? null : entry.name)}>
-                  <span className="font-[family-name:var(--font-cinzel)] text-[var(--gold)]">{entry.name}</span>
+                  <span className="font-semibold">{entry.name}</span>
                   <span className="font-[family-name:var(--font-mono)] text-[0.68rem] uppercase text-[var(--veil)] text-right">
                     {entry.kind === "weapon" ? `${entry.category} ${entry.range}` : entry.kind === "armor" ? entry.category : entry.category}
                   </span>

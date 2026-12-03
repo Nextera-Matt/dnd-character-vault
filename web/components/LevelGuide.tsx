@@ -290,7 +290,7 @@ export function ClassChoicePanel({
     <div className="guide-flow mx-auto mt-3 max-w-[860px] text-left">
       {isOwner && !def && blankStart ? (
         <div className="level-gain mt-3 p-4">
-          <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-base mb-1">Species and class</h2>
+          <h2 className="font-semibold text-[var(--ink)] text-base mb-1">Species and class</h2>
           <p className="m-0 text-[var(--ink-dim)]">
             A new sheet starts with species, then class. Species grants are accepted before class skills. A filled sheet is left as written.
           </p>
@@ -305,7 +305,7 @@ export function ClassChoicePanel({
       ) : null}
       {isOwner && !def && !blankStart ? (
         <div className="level-gain mt-3 p-4">
-          <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-base mb-1">Choose a class</h2>
+          <h2 className="font-semibold text-[var(--ink)] text-base mb-1">Choose a class</h2>
           <p className="m-0 text-[var(--ink-dim)]">
             {detected === "ambiguous"
               ? "This sheet names more than one class. Pick the table to use. Existing spells and traits stay."
@@ -338,7 +338,7 @@ export function ClassChoicePanel({
       ) : null}
       {showGaps && def && isOwner && (gaps.length > 0 || (row?.cantrips != null && cantripCount < row.cantrips) || (row?.prepared != null && preparedCount < row.prepared)) ? (
         <div className="level-gain mt-3 p-4">
-          <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-base mb-1">Choices still open</h2>
+          <h2 className="font-semibold text-[var(--ink)] text-base mb-1">Choices still open</h2>
           <p className="m-0 text-[var(--ink-dim)]">These {def.name} picks are short of the table. Saving them does not change unrelated spells or traits.</p>
           {gaps.map((choice) => (
             <ChoiceBlock key={choice.id} def={def} choice={choice} data={data} level={level} onPatch={onPatch} />
@@ -533,7 +533,7 @@ export function LevelGuide({
   if (!def || !row) {
     return (
       <section className="level-gain guide-flow mx-auto mt-4 max-w-[860px] p-4 text-left" aria-label="What you gain">
-        <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-2xl mb-1">{down ? `What to check at level ${to}` : `What you gain at level ${to}`}</h2>
+        <h2 className="font-semibold text-[var(--ink)] text-2xl mb-1">{down ? `What to check at level ${to}` : `What you gain at level ${to}`}</h2>
         {creating ? (
           <CharacterCreator data={data} onPatch={onPatch} onComplete={() => setCreationDone(true)} />
         ) : (
@@ -586,7 +586,7 @@ export function LevelGuide({
 
   return (
     <section className="level-gain guide-flow mx-auto mt-4 max-w-[860px] p-4 text-left" aria-label={down ? "What to remove" : "What you gain"}>
-      <h2 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] text-2xl mb-1">
+      <h2 className="font-semibold text-[var(--ink)] text-2xl mb-1">
         {down ? `What to remove from level ${from}` : `What you gain at level ${to}`}
       </h2>
       <p className="guide-done">

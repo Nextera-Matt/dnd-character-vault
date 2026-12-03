@@ -20,12 +20,10 @@ export default function GlossaryPage() {
   return (
     <MotionPage>
       <TopBar backHref="/vault/" backLabel="My Vault" />
-      <main className="max-w-[760px] mx-auto px-6 py-10 pb-16">
-        <h1 className="font-[family-name:var(--font-cinzel)] text-center text-[var(--gold)] text-3xl mb-6">
-          Rules Glossary
-        </h1>
+      <main className="mx-auto max-w-[1120px] px-6 pb-16 pt-10">
+        <h1 className="mb-6 text-3xl font-semibold">Glossary</h1>
         <input
-          className="w-full bg-[var(--bg-raised)] border border-[var(--hairline)] px-4 py-3 mb-8"
+          className="field-input mb-8 max-w-md"
           placeholder="Search skills, abilities, conditions…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -42,10 +40,12 @@ export default function GlossaryPage() {
                 {label}
               </h2>
               {items.map((d) => (
-                <article key={d.term} className="mb-4 pl-4 border-l-2 border-[var(--veil)]">
+                <article key={d.term} className="surface mb-3 px-4 py-3">
                   <div className="font-[family-name:var(--font-mono)] text-[0.68rem] uppercase text-[var(--veil)]">{d.cat}</div>
-                  <div className="font-[family-name:var(--font-cinzel)] text-[var(--gold)]">{d.term}</div>
-                  <p className="m-0 mt-1 text-[0.95rem] text-[var(--ink-dim)]">{d.desc}</p>
+                  <div className="font-semibold">{d.term}</div>
+                  {d.desc.split(/\n\n/).map((paragraph, index) => (
+                    <p key={`${d.term}-${index}`} className="m-0 mt-1 text-[0.95rem] text-[var(--ink-dim)] whitespace-pre-wrap">{paragraph}</p>
+                  ))}
                 </article>
               ))}
             </section>

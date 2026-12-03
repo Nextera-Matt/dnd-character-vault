@@ -7,39 +7,42 @@
 }
 
 /* Older pages set font-family to --font-cinzel. That face is gone; the variable now points at the UI sans. */
+/* Character Vault play surface. Copper is for actions, selection, and proficiency.
+   New UI should use these tokens, plus .btn, .btn-primary, .surface, .field-input, and .display-name. */
 :root {
   --font-cinzel: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
-  --bg: #12110f;
-  --bg-raised: #1c1b18;
-  --ink: #f4f0e8;
-  --ink-dim: #b7b1a4;
-  --gold: #d4a054;
-  --gold-dim: #8c6840;
-  --veil: #3a342c;
-  --glow-a: rgba(232, 148, 60, 0.2);
-  --glow-b: rgba(150, 42, 28, 0.26);
-  --glow-c: rgba(80, 24, 14, 0.22);
-  --hairline: #3a3832;
+  --font-display: var(--font-newsreader), Georgia, serif;
+  --bg: #121110;
+  --bg-raised: #221f1c;
+  --ink: #f2ede4;
+  --ink-dim: #a69f95;
+  --gold: #c87d55;
+  --gold-dim: #8c6848;
+  --veil: #2e2a26;
+  --glow-a: rgba(200, 125, 85, 0.08);
+  --glow-b: rgba(200, 125, 85, 0.04);
+  --glow-c: rgba(0, 0, 0, 0.18);
+  --hairline: #2e2a26;
   --ok: #8faf72;
   --danger: #d4654f;
-  --surface: #1c1b18;
+  --surface: #1a1816;
 }
 
 :root[data-theme="vellum"] {
-  --bg: #e7e2d8;
-  --bg-raised: #f7f4ec;
-  --ink: #241c14;
-  --ink-dim: #6d5f51;
-  --gold: #8a4b24;
-  --gold-dim: #6e5330;
-  --veil: #c8bfb0;
-  --glow-a: rgba(186, 142, 78, 0.22);
-  --glow-b: rgba(140, 100, 55, 0.12);
-  --glow-c: rgba(110, 80, 40, 0.1);
-  --hairline: #d4cdc2;
+  --bg: #f6f3ee;
+  --bg-raised: #fffdf9;
+  --ink: #1c1917;
+  --ink-dim: #6f655c;
+  --gold: #c87d55;
+  --gold-dim: #8c6848;
+  --veil: #e6e0d8;
+  --glow-a: rgba(200, 125, 85, 0.08);
+  --glow-b: rgba(200, 125, 85, 0.04);
+  --glow-c: rgba(90, 70, 40, 0.06);
+  --hairline: #e4ddd4;
   --ok: #2f6b3a;
   --danger: #9c3a2c;
-  --surface: #f7f4ec;
+  --surface: #fffdf9;
 }
 
 html,
@@ -54,13 +57,21 @@ body {
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
   font-size: 15px;
   line-height: 1.5;
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
 
+.display-name {
+  font-family: var(--font-display), Georgia, serif;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
 .sheet-prose {
-  font-family: var(--font-garamond), serif;
-  font-size: 18px;
-  line-height: 1.6;
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
 }
 
 .sheet-prose .btn,
@@ -120,7 +131,7 @@ button {
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  opacity: 0.07;
+  opacity: 0.035;
   mix-blend-mode: overlay;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
 }
@@ -174,7 +185,7 @@ button {
   pointer-events: auto;
   background: var(--bg-raised);
   border: 1px solid var(--hairline);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent);
+  border-radius: 8px;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -268,9 +279,10 @@ button {
 }
 
 .step-title {
-  font-family: var(--font-cinzel), var(--font-sans), sans-serif;
-  color: var(--gold);
-  font-size: 1.55rem;
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 1.35rem;
   line-height: 1.2;
   margin: 0.9rem 0 0;
 }
@@ -416,6 +428,7 @@ button {
   font-size: 1rem;
   line-height: 1.4;
   position: static;
+  white-space: pre-wrap;
 }
 
 .ability-board {
@@ -476,7 +489,7 @@ button {
   text-transform: none;
   background: var(--bg-raised);
   border: 1px solid var(--hairline);
-  border-radius: 6px;
+  border-radius: 4px;
   color: var(--ink);
   padding: 0.4rem 0.75rem;
   cursor: pointer;
@@ -513,12 +526,19 @@ summary.btn::-webkit-details-marker {
 
 .btn:hover {
   border-color: var(--gold-dim);
-  color: var(--gold);
+  background: color-mix(in srgb, var(--bg-raised) 82%, white);
 }
 
 .btn-primary {
-  border-color: var(--gold-dim);
-  color: var(--gold);
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #1a120c;
+}
+
+.btn-primary:hover {
+  background: color-mix(in srgb, var(--gold) 88%, white);
+  border-color: color-mix(in srgb, var(--gold) 88%, white);
+  color: #1a120c;
 }
 
 .btn-compact {
@@ -548,16 +568,17 @@ summary.btn::-webkit-details-marker {
 
 .field-input {
   width: 100%;
-  background: transparent;
-  border: none;
-  border-bottom: 1px dotted var(--hairline);
+  background: var(--bg);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
   color: inherit;
-  padding: 0.35rem 0;
+  padding: 0.45rem 0.65rem;
 }
 
 .field-input:focus {
-  outline: none;
-  border-bottom-color: var(--gold);
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+  border-color: var(--gold);
 }
 
 .ghost-input {
@@ -614,34 +635,49 @@ summary.btn::-webkit-details-marker {
   margin-bottom: 1.25rem;
 }
 
-/* Five combat numbers, only as wide as the cells. The scroll box shrinks to that strip and does not stretch to the sheet. */
+/* Five combat numbers as separate cards across the sheet. */
 .combat-strip-scroll {
-  width: fit-content;
-  max-width: 100%;
+  width: 100%;
+  max-width: 1120px;
   margin: 1rem auto 0;
   overflow-x: auto;
 }
 
 .combat-strip {
   display: grid;
-  grid-template-columns: repeat(5, max-content);
-  width: max-content;
-  border: 1px solid var(--hairline);
-  background: var(--bg-raised);
+  grid-template-columns: repeat(5, minmax(5.5rem, 1fr));
+  width: 100%;
+  gap: 0.65rem;
+  border: none;
+  background: transparent;
 }
 
 .combat-cell {
-  min-width: 4.75rem;
-  padding: 0.75rem 0.85rem;
+  min-width: 0;
+  padding: 0.85rem 0.75rem;
   text-align: center;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
 }
 
-.combat-strip > .combat-cell + .combat-cell {
-  border-left: 1px solid var(--hairline);
+.hp-fill {
+  width: 100%;
+  height: 3px;
+  margin-top: 0.45rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--hairline);
+}
+
+.hp-fill > span {
+  display: block;
+  height: 100%;
+  background: var(--gold);
 }
 
 .auto-toggle {
@@ -762,7 +798,7 @@ summary.btn::-webkit-details-marker {
   gap: 0.35rem 0.5rem;
   min-width: 0;
   padding: 0.35rem 0;
-  border-bottom: 1px dotted var(--hairline);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .skill-name {
@@ -819,9 +855,7 @@ summary.btn::-webkit-details-marker {
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background:
-    radial-gradient(ellipse 70% 22% at 50% 104%, rgba(230, 110, 40, 0.34), rgba(140, 40, 25, 0.12) 55%, transparent 76%),
-    radial-gradient(ellipse 120% 90% at 50% 40%, transparent 52%, rgba(0, 0, 0, 0.5) 100%);
+  background: radial-gradient(ellipse 120% 90% at 50% 40%, transparent 62%, rgba(0, 0, 0, 0.28) 100%);
 }
 
 :root[data-theme="vellum"] .room-mark {

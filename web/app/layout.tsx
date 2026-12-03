@@ -11,10 +11,16 @@ export const metadata: Metadata = {
 
 const sans = localFont({
   src: [
-    { path: "./fonts/SourceSans3-latin-400.woff2", weight: "400", style: "normal" },
-    { path: "./fonts/SourceSans3-latin-600.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/Inter-latin-400.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/Inter-latin-600.woff2", weight: "600", style: "normal" },
   ],
   variable: "--font-sans",
+  display: "swap",
+});
+
+const display = localFont({
+  src: [{ path: "./fonts/Newsreader-latin-500.woff2", weight: "500", style: "normal" }],
+  variable: "--font-newsreader",
   display: "swap",
 });
 
@@ -43,7 +49,7 @@ const mono = localFont({
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} ${garamond.variable} ${mono.variable}`}>
+    <html lang="en" className={`${sans.variable} ${display.variable} ${garamond.variable} ${mono.variable}`}>
       <head>
         <script
           dangerouslySetInnerHTML={{

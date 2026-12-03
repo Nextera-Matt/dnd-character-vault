@@ -1049,8 +1049,8 @@ function TableInner() {
         )}
       </div>
       {error ? <p className="px-3 py-1 text-sm text-[var(--danger)]">{error}</p> : null}
-      <div className="flex min-h-0 flex-1">
-        <nav className="flex w-28 flex-col gap-1 border-r border-[var(--hairline)] p-2">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <nav className="flex flex-wrap gap-1 border-b border-[var(--hairline)] p-2">
           {visibleTools.map((item) => (
             <button key={item.id} type="button" className={`btn ${tool === item.id ? "btn-primary" : ""}`} onClick={() => setTool(item.id)}>
               {item.label}
@@ -1062,6 +1062,7 @@ function TableInner() {
             </button>
           ) : null}
         </nav>
+        <div className="flex min-h-0 flex-1">
         <div
           ref={mapRef}
           className="relative min-w-0 flex-1 touch-none"
@@ -1470,6 +1471,7 @@ function TableInner() {
             />
           ) : null}
         </aside>
+        </div>
       </div>
     </div>
   );

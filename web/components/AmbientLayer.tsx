@@ -20,7 +20,7 @@ type Palette = {
 
 function palette(): Palette {
   const vellum = document.documentElement.getAttribute("data-theme") === "vellum";
-  return vellum ? { count: 46, dust: true } : { count: 64, dust: false };
+  return vellum ? { count: 12, dust: true } : { count: 16, dust: false };
 }
 
 function spawn(width: number, height: number, dust: boolean, anywhere: boolean): Mote {
@@ -30,7 +30,7 @@ function spawn(width: number, height: number, dust: boolean, anywhere: boolean):
     r: dust ? 0.8 + Math.random() * 1.5 : 0.7 + Math.random() * 1.7,
     vx: (Math.random() - 0.5) * (dust ? 0.2 : 0.32),
     vy: dust ? (Math.random() - 0.35) * 0.18 : -(0.22 + Math.random() * 0.5),
-    alpha: dust ? 0.35 + Math.random() * 0.4 : 0.28 + Math.random() * 0.5,
+    alpha: dust ? 0.12 + Math.random() * 0.12 : 0.08 + Math.random() * 0.1,
     life: anywhere ? Math.random() * 200 : 0,
     max: dust ? 520 + Math.random() * 380 : 260 + Math.random() * 280,
   };
@@ -82,16 +82,10 @@ export function AmbientLayer() {
         const progress = mote.life / mote.max;
         const fade = progress < 0.12 ? progress / 0.12 : progress > 0.78 ? (1 - progress) / 0.22 : 1;
         const alpha = mote.alpha * fade;
-        if (!dust && mote.r > 1.5) {
-          context.beginPath();
-          context.fillStyle = `rgba(255, 150, 60, ${alpha * 0.22})`;
-          context.arc(mote.x, mote.y, mote.r * 4, 0, Math.PI * 2);
-          context.fill();
-        }
         context.beginPath();
         context.fillStyle = dust
-          ? `rgba(92, 58, 28, ${alpha})`
-          : `rgba(255, ${140 + Math.round(mote.r * 28)}, 64, ${alpha})`;
+          ? `rgba(80, 64, 48, ${alpha})`
+          : `rgba(200, 170, 140, ${alpha})`;
         context.arc(mote.x, mote.y, mote.r, 0, Math.PI * 2);
         context.fill();
         const offscreen = mote.x < -24 || mote.x > width + 24 || mote.y < -24 || mote.y > height + 24;

@@ -304,7 +304,7 @@ function SessionInner() {
       <main className="max-w-[1080px] mx-auto px-6 pb-16">
         <div className="flex flex-wrap items-end justify-between gap-3 pt-8 mb-6">
           <div>
-            <h1 className="text-2xl font-semibold">{session?.name || "Loading…"}</h1>
+            <h1 className="display-name text-4xl">{session?.name || "Loading…"}</h1>
             <p className="text-sm text-[var(--ink-dim)]">HP and dice update for everyone in this session.</p>
           </div>
           {sessionId ? (
@@ -322,7 +322,7 @@ function SessionInner() {
                 <Rise key={c.id}>
                   <TiltCard>
                   <article className="surface p-5 min-h-[180px] flex flex-col gap-2">
-                    <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)]">{c.name}</h3>
+                    <h3 className="display-name text-2xl">{c.name}</h3>
                     <div className="font-[family-name:var(--font-mono)] text-[0.7rem] text-[var(--veil)]">
                       {c.isOwner ? "Yours" : `by ${c.ownerName}`}
                     </div>
@@ -375,7 +375,7 @@ function SessionInner() {
                         {c.isOwner ? "Open" : "View"}
                       </button>
                       {c.isOwner || session?.isAdmin ? (
-                        <button type="button" className="btn btn-danger flex-1" onClick={() => void deleteCharacter(c)}>
+                        <button type="button" className="text-sm text-[var(--ink-dim)] underline" onClick={() => void deleteCharacter(c)}>
                           Delete
                         </button>
                       ) : null}
@@ -388,14 +388,14 @@ function SessionInner() {
             {countForYou < limit ? (
               <>
                 <Rise>
-                  <button type="button" className="surface min-h-[180px] w-full border-dashed uppercase tracking-wide text-[var(--ink-dim)] hover:text-[var(--gold)]" onClick={() => void createCharacter()}>
-                    + New Character
+                  <button type="button" className="surface min-h-[180px] w-full text-[var(--ink-dim)]" onClick={() => void createCharacter()}>
+                    New character
                   </button>
                 </Rise>
                 <Rise>
                   <button
                     type="button"
-                    className="surface min-h-[180px] w-full border-dashed uppercase tracking-wide text-[var(--ink-dim)] hover:text-[var(--gold)]"
+                    className="surface min-h-[180px] w-full text-[var(--ink-dim)]"
                     onClick={() => router.push(`/import/?sessionId=${sessionId}`)}
                   >
                     Import from PDF
@@ -413,9 +413,9 @@ function SessionInner() {
             ) : (
               <ol className="max-h-[480px] overflow-y-auto">
                 {rolls.map((roll) => (
-                  <li key={roll.id} className="py-2 border-b border-dotted border-[var(--hairline)] text-sm">
+                  <li key={roll.id} className="border-b border-[var(--hairline)] py-2 text-sm">
                     <div className="flex justify-between gap-2">
-                      <span className="text-[var(--gold)]">{roll.displayName}</span>
+                      <span className="font-semibold">{roll.displayName}</span>
                       <span className="font-[family-name:var(--font-mono)] text-[var(--ink)]">{roll.total}</span>
                     </div>
                     {roll.hidden ? (
@@ -444,7 +444,7 @@ function SessionInner() {
 
         {session ? (
           <section className="surface mt-10 p-5">
-            <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mb-3">Members</h3>
+            <h3 className="mb-3 font-semibold">Members</h3>
             {session.members.map((m) => (
               <MemberRow
                 key={m.id}
@@ -466,7 +466,7 @@ function SessionInner() {
 
         {session?.isAdmin ? (
           <section className="surface mt-6 p-5 border-[var(--gold-dim)]">
-            <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mb-3">GM tools</h3>
+            <h3 className="mb-3 font-semibold">GM tools</h3>
             <div className="flex flex-wrap items-center gap-3 mb-4">
               <span>Invite code:</span>
               <span className="font-[family-name:var(--font-mono)] text-[var(--gold)] text-lg">{session.inviteCode}</span>

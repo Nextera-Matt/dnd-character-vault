@@ -84,11 +84,14 @@ function ImportInner() {
   return (
     <MotionPage>
       <TopBar backHref="/vault/" backLabel="My Vault" />
-      <main className="max-w-[640px] mx-auto px-6 py-10 pb-16">
-        <h1 className="font-[family-name:var(--font-cinzel)] text-center text-[var(--gold)] text-3xl mb-3">Import a Character</h1>
-        <p className="surface p-4 text-sm text-[var(--ink-dim)] mb-6">
-          This reads <b className="text-[var(--gold)]">Roll20&apos;s 2024 character sheet PDF export</b> specifically. Other sources aren&apos;t supported yet.
+      <main className="grid min-h-[calc(100vh-3.5rem)] lg:grid-cols-2">
+        <section className="px-6 py-10 sm:px-12">
+        <h1 className="mb-3 text-3xl font-semibold">Import a character</h1>
+        <p className="max-w-md text-sm text-[var(--ink-dim)]">
+          This reads Roll20&apos;s 2024 character sheet PDF export. Other sources are not supported yet. The file is read in your browser.
         </p>
+        </section>
+        <section className="border-t border-[var(--hairline)] px-6 py-10 sm:px-12 lg:border-l lg:border-t-0">
         {!parsed ? (
           <>
             <label
@@ -173,6 +176,7 @@ function ImportInner() {
             </div>
           </>
         )}
+        </section>
       </main>
     </MotionPage>
   );

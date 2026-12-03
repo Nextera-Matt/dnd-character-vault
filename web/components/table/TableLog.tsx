@@ -159,7 +159,7 @@ export function TableLog({
           ) : (
             messages.map((message) => (
               <p key={message.id} className="mb-2 text-sm">
-                <span className="text-[var(--gold)]">{message.displayName}</span>{" "}
+                <span className="font-semibold">{message.displayName}</span>{" "}
                 <span className="text-[0.7rem] text-[var(--ink-dim)]">{clock(message.createdAt)}</span>
                 <span className="mt-0.5 block whitespace-pre-wrap break-words">{message.body}</span>
               </p>
@@ -170,7 +170,7 @@ export function TableLog({
         ) : (
           rolls.map((roll) => (
             <p key={roll.id} className="mb-2 text-sm">
-              <span className="text-[var(--gold)]">{roll.displayName}</span>{" "}
+              <span className="font-semibold">{roll.displayName}</span>{" "}
               <span className="font-[family-name:var(--font-mono)] text-base">{roll.total}</span>
               <span className="mt-0.5 block font-[family-name:var(--font-mono)] text-[0.75rem] text-[var(--ink-dim)]">
                 {roll.label}

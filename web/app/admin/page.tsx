@@ -43,8 +43,9 @@ export default function AdminPage() {
   return (
     <MotionPage>
       <TopBar />
-      <main className="max-w-[1000px] mx-auto px-6 pb-16">
-        <h2 className="font-[family-name:var(--font-cinzel)] text-xs tracking-[0.12em] uppercase text-[var(--gold-dim)] mt-10 mb-3">
+      <main className="mx-auto max-w-[1120px] px-6 pb-16">
+        <h1 className="display-name pt-8 text-4xl">Site admin</h1>
+        <h2 className="mb-3 mt-8 text-sm font-semibold">
           Users
         </h2>
         <AdminTable
@@ -153,7 +154,7 @@ export default function AdminPage() {
           ])}
         />
 
-        <h2 className="font-[family-name:var(--font-cinzel)] text-xs tracking-[0.12em] uppercase text-[var(--gold-dim)] mt-10 mb-3">
+        <h2 className="mb-3 mt-8 text-sm font-semibold">
           Sessions
         </h2>
         <AdminTable
@@ -184,7 +185,7 @@ export default function AdminPage() {
           ])}
         />
 
-        <h2 className="font-[family-name:var(--font-cinzel)] text-xs tracking-[0.12em] uppercase text-[var(--gold-dim)] mt-10 mb-3">
+        <h2 className="mb-3 mt-8 text-sm font-semibold">
           Characters
         </h2>
         <AdminTable
@@ -226,7 +227,7 @@ function AdminTable({ headers, rows }: { headers: string[]; rows: React.ReactNod
             {headers.map((h) => (
               <th
                 key={h || "empty"}
-                className="text-left font-[family-name:var(--font-cinzel)] text-[0.68rem] tracking-[0.08em] uppercase text-[var(--gold-dim)] py-2 px-2 border-b border-[var(--hairline)]"
+                className="border-b border-[var(--hairline)] px-2 py-2 text-left text-[0.68rem] uppercase tracking-[0.05em] text-[var(--ink-dim)]"
               >
                 {h}
               </th>

@@ -562,7 +562,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
       <header className="text-center pt-10 pb-6 px-6 relative">
         <div className="overflow-hidden">
-        <h1 className="font-[family-name:var(--font-cinzel)] text-[clamp(2rem,6vw,3rem)] text-[var(--gold)]">
+        <h1 className="display-name text-[clamp(2rem,5vw,2.75rem)]">
           <CaretEditable
             as="span"
             className="inline-block min-w-[200px] outline-none"
@@ -635,6 +635,9 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               <CaretInput className="w-10 text-center ghost-input" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Current HP" value={state.vitals.hpCur} onValue={(raw) => patch((d) => { d.vitals.hpCur = Number(raw) || 0; })} />
               <span className="text-[var(--ink-dim)]">/</span>
               <CaretInput className="w-10 text-center ghost-input" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Max HP" value={state.vitals.hpMax} onValue={(raw) => patch((d) => { d.vitals.hpMax = Number(raw) || 0; })} />
+            </div>
+            <div className="hp-fill" aria-hidden="true">
+              <span style={{ width: `${Math.max(0, Math.min(100, state.vitals.hpMax > 0 ? (state.vitals.hpCur / state.vitals.hpMax) * 100 : 0))}%` }} />
             </div>
             <div className="font-[family-name:var(--font-cinzel)] text-[0.65rem] tracking-[0.12em] uppercase text-[var(--gold-dim)]">HP</div>
             <label className="auto-toggle">
@@ -728,7 +731,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         {page === "vitals" ? (
         <section id="vitals" className="book-page py-4">
           <Eyebrow>I. Vitals & Traits</Eyebrow>
-          <h2 className="mb-6 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Body & Bearing</h2>
+          <h2 className="mb-6 font-[family-name:var(--font-cinzel)] text-[1.25rem] font-semibold text-[var(--ink)]">Body & Bearing</h2>
           <div className="vitals-board">
           <div className="ability-rail">
             {state.abilities.map((a, i) => {
@@ -737,8 +740,9 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               return (
                 <div key={a.key} className="surface text-center flex flex-col p-3">
                   <div className="font-[family-name:var(--font-cinzel)] text-xs tracking-[0.1em] text-[var(--gold-dim)]">{a.key}</div>
+                  <div className="font-[family-name:var(--font-mono)] text-[1.6rem] leading-none">{fmtMod(m)}</div>
                   <CaretInput
-                    className="font-[family-name:var(--font-mono)] text-[1.5rem] text-center ghost-input w-full"
+                    className="font-[family-name:var(--font-mono)] text-sm text-center text-[var(--ink-dim)] ghost-input w-full"
                     type="text"
                     inputMode="numeric"
                     disabled={!isOwner}
@@ -750,7 +754,6 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                       syncAutomaticTotals(d, previous);
                     })}
                   />
-                  <div className="font-[family-name:var(--font-mono)] text-sm text-[var(--veil)]">{fmtMod(m)}</div>
                   <div className="mt-auto flex flex-col gap-1 pt-2">
                     <button type="button" className="btn btn-compact w-full" onClick={() => dice.current?.rollD20(m, a.key)}>
                       Roll
@@ -758,7 +761,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                     {isOwner ? (
                       <button
                         type="button"
-                        className={`btn btn-compact w-full ${a.save ? "border-[var(--danger)] text-[var(--danger)]" : ""}`}
+                        className={`btn btn-compact w-full ${a.save ? "btn-primary" : ""}`}
                         onClick={() => patch((d) => { d.abilities[i].save = !d.abilities[i].save; })}
                       >
                         {a.save ? "Save" : "Save?"}
@@ -778,7 +781,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             })}
           </div>
           <div className="vitals-main">
-              <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mb-2">Skills</h3>
+              <h3 className="text-[var(--ink)] mb-2">Skills</h3>
               <div className="skill-columns">
               {state.skills.map((sk, i) => {
                 const auto = skillIsAuto(sk);
@@ -843,7 +846,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                   + Add skill
                 </button>
               ) : null}
-              <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mt-8 mb-2">Languages</h3>
+              <h3 className="text-[var(--ink)] mt-8 mb-2">Languages</h3>
               {state.languages.map((lang, i) => (
                 <div key={i} className="flex items-center gap-2 py-1 border-b border-dotted border-[var(--hairline)]">
                   <AutocompleteInput
@@ -863,7 +866,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
                   + Add language
                 </button>
               ) : null}
-          <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mt-8 mb-3">Traits & Features</h3>
+          <h3 className="text-[var(--ink)] mt-8 mb-3">Traits & Features</h3>
           {state.traits.map((t, i) => (
             <div key={i} className="mb-4 pl-4 border-l-2 border-[var(--veil)] relative">
               {isOwner ? (
@@ -873,7 +876,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               ) : null}
               <CaretEditable
                 as="div"
-                className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] outline-none"
+                className="text-[var(--ink)] outline-none"
                 editable={isOwner}
                 ariaLabel="Trait title"
                 value={t.title}
@@ -901,7 +904,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
         {page === "attacks" ? (
         <section id="attacks" className="book-page py-4">
-          <h2 className="mb-2 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Attacks</h2>
+          <h2 className="mb-2 font-[family-name:var(--font-cinzel)] text-[1.25rem] font-semibold text-[var(--ink)]">Attacks</h2>
           <p className="mb-6 text-sm text-[var(--ink-dim)]">Equipped weapons appear here and follow your scores and proficiency. Untick Auto on a row to type your own numbers.</p>
           {(state.attacks || []).map((attack, index) => ({ attack, index })).map(({ attack, index }) => (
             <AttackRow
@@ -946,12 +949,12 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
         {page === "spells" ? (
         <section id="spells" className="book-page py-4">
-          <h2 className="mb-2 font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)]">Spells & Slots</h2>
+          <h2 className="mb-2 font-[family-name:var(--font-cinzel)] text-[1.25rem] font-semibold text-[var(--ink)]">Spells & Slots</h2>
           {live.spellAbility ? (
             <p className="mb-4 flex flex-wrap gap-x-5 gap-y-1 font-[family-name:var(--font-mono)] text-sm text-[var(--ink-dim)]">
               <span>Spellcasting {ABILITY_LABEL[live.spellAbility]}</span>
-              <span>Spell attack <b className="text-[var(--gold)]">{live.spellAttack}</b></span>
-              <span>Save DC <b className="text-[var(--gold)]">{live.spellSaveDc}</b></span>
+              <span>Spell attack <b>{live.spellAttack}</b></span>
+              <span>Save DC <b>{live.spellSaveDc}</b></span>
               {live.spellAttack ? (
                 <button type="button" className="btn btn-compact" onClick={() => dice.current?.rollD20(parseModifier(live.spellAttack || "+0"), "Spell attack")}>
                   Roll spell attack
@@ -1022,7 +1025,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               + Add spell level tier
             </button>
           ) : null}
-          <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mt-6 mb-3">Cantrips</h3>
+          <h3 className="text-[var(--ink)] mt-6 mb-3">Cantrips</h3>
           <SpellGrid
             items={state.cantrips}
             isOwner={isOwner}
@@ -1048,7 +1051,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               + Add cantrip
             </button>
           ) : null}
-          <h3 className="font-[family-name:var(--font-cinzel)] text-[var(--gold)] mt-8 mb-3">Prepared / Known Spells</h3>
+          <h3 className="text-[var(--ink)] mt-8 mb-3">Prepared / Known Spells</h3>
           <SpellGrid
             items={state.prepared}
             isOwner={isOwner}
@@ -1081,7 +1084,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
         {page === "gear" ? (
         <section id="gear" className="book-page py-4">
-          <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">What I Carry</h2>
+          <h2 className="font-[family-name:var(--font-cinzel)] text-[1.25rem] font-semibold text-[var(--ink)] mb-6">What I Carry</h2>
           <GearBag
             gear={state.gear}
             isOwner={isOwner}
@@ -1101,7 +1104,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
               });
             }}
           />
-          <div className="mt-4 inline-flex items-center gap-2 font-[family-name:var(--font-mono)] text-[var(--gold)] border border-[var(--gold-dim)] px-3 py-1">
+          <div className="mt-4 inline-flex items-center gap-2 rounded border border-[var(--hairline)] bg-[var(--surface)] px-3 py-1 font-[family-name:var(--font-mono)]">
             GP
             <CaretInput className="w-16 text-right ghost-input" type="text" inputMode="numeric" disabled={!isOwner} aria-label="Gold" value={state.vitals.gold} onValue={(raw) => patch((d) => { d.vitals.gold = Number(raw) || 0; })} />
           </div>
@@ -1110,7 +1113,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
 
         {page === "story" ? (
         <section id="story" className="book-page py-4">
-          <h2 className="font-[family-name:var(--font-cinzel)] text-[1.6rem] text-[var(--gold)] mb-6">Notes from the Journal</h2>
+          <h2 className="font-[family-name:var(--font-cinzel)] text-[1.25rem] font-semibold text-[var(--ink)] mb-6">Notes from the Journal</h2>
           <div className="grid md:grid-cols-2 gap-x-8 gap-y-4 mb-8">
             {(["trait", "ideal", "bond", "flaw"] as const).map((k) => (
               <div key={k}>
@@ -1130,7 +1133,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
           </div>
           <CaretEditable
             as="div"
-            className="text-[1.05rem] outline-none first-letter:font-[family-name:var(--font-cinzel)] first-letter:text-5xl first-letter:float-left first-letter:pr-2 first-letter:text-[var(--gold)]"
+            className="text-[1.05rem] outline-none"
             editable={isOwner}
             ariaLabel="Backstory"
             html
