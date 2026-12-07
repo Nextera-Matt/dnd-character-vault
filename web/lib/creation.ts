@@ -12,7 +12,7 @@ import {
 } from "./classes";
 import { gearCatalogFromEquipment, gearItemFromName, type GearItem } from "./gear";
 import { speciesById, speciesClassSubtitle } from "./species";
-import { SKILL_ABILITY, SKILL_LIST, abilityScore, characterLevel, derivedInit, derivedSkillVal, detectSheetClass, fmtMod, mod, parseModifier } from "./sheet";
+import { SKILL_ABILITY, SKILL_LIST, abilityScore, characterLevel, derivedInit, derivedSkillVal, detectSheetClass, fmtMod, jackOfAllTradesBonus, mod, noteJackOfAllTrades, parseModifier } from "./sheet";
 
 export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8] as const;
 
@@ -43,6 +43,7 @@ export type CreationAttack = { name: string; bonus: string; damage: string; rang
 type EquipmentRow = {
   kind?: string;
   name?: string;
+  category?: string;
   damage?: string;
   properties?: string;
   range?: string;
@@ -467,33 +468,107 @@ function damageDice(damage: string): string {
   return match ? match[0].toLowerCase() : damage.trim();
 }
 
-export function weaponAttackAbility(name: string, abilities: { key: string; score: number }[]): AbilityKey {
+function higherOfStrengthOrDexterity(abilities: { key: string; score: number }[]): AbilityKey {
+  const strength = abilityScore(abilities, "STR");
+  const dexterity = abilityScore(abilities, "DEX");
+  if (dexterity > strength) return "DEX";
+  if (strength > dexterity) return "STR";
+  return "DEX";
+}
+
+export function weaponAttackAbility(name: string, abilities: { key: string; score: number }[], martialArts = false): AbilityKey {
+  if (martialArts) return higherOfStrengthOrDexterity(abilities);
   const row = equipmentByName.get(name.trim().toLowerCase());
   const properties = row?.properties || "";
   const finesse = /finesse/i.test(properties);
   const ranged = row?.range === "Ranged";
-  const strength = abilityScore(abilities, "STR");
-  const dexterity = abilityScore(abilities, "DEX");
-  if (finesse) return dexterity > strength ? "DEX" : strength > dexterity ? "STR" : "DEX";
+  if (finesse) return higherOfStrengthOrDexterity(abilities);
   if (ranged) return "DEX";
   return "STR";
+}
+
+export type WeaponAttackContext = {
+  classId?: string;
+  level?: number | null;
+  gear?: unknown;
+  fightingStyles?: string[];
+};
+
+function styleChosen(styles: string[] | undefined, name: string): boolean {
+  const key = name.toLowerCase();
+  return (styles || []).some((style) => style.trim().toLowerCase() === key);
+}
+
+function isUnarmedName(name: string): boolean {
+  return /^unarmed( strike)?$/i.test(name.trim());
+}
+
+/** Simple melee weapons, and martial melee weapons with the Light property. */
+function isMonkWeapon(row: EquipmentRow): boolean {
+  if (row.range !== "Melee") return false;
+  if (/^simple$/i.test(row.category || "")) return true;
+  return /^martial$/i.test(row.category || "") && /light/i.test(row.properties || "");
+}
+
+function monkQualifies(context: WeaponAttackContext | undefined): boolean {
+  if (context?.classId !== "monk") return false;
+  const worn = wornPieces(context.gear);
+  return !worn.armor && !worn.shield;
+}
+
+function dieValue(dice: string): number {
+  const match = /^(\d*)d(\d+)$/i.exec(dice);
+  if (!match) return 0;
+  return (Number(match[1]) || 1) * Number(match[2]);
+}
+
+function martialArtsDie(level: number | null | undefined): string {
+  if (level == null) return "";
+  const monk = classById("monk");
+  if (!monk) return "";
+  const die = levelRow(monk, level)?.resources["Martial Arts"] || "";
+  return /^\d+d\d+$/i.test(die) ? die.toLowerCase() : "";
+}
+
+function attackDamage(dice: string, modifier: number): string {
+  if (!dice) return "";
+  return modifier === 0 ? dice : `${dice}${fmtMod(modifier)}`;
 }
 
 export function attackForWeapon(
   name: string,
   abilities: { key: string; score: number }[],
   proficiency: number,
+  context?: WeaponAttackContext,
 ): CreationAttack | null {
+  const martial = monkQualifies(context);
+  if (isUnarmedName(name)) {
+    if (!martial) return null;
+    const ability = higherOfStrengthOrDexterity(abilities);
+    const modifier = mod(abilityScore(abilities, ability));
+    const dice = martialArtsDie(context?.level) || "1d6";
+    return {
+      name: "Unarmed Strike",
+      bonus: fmtMod(proficiency + modifier),
+      damage: attackDamage(dice, modifier),
+      range: "Melee",
+    };
+  }
   const row = equipmentByName.get(name.trim().toLowerCase());
   if (!row || row.kind !== "weapon") return null;
-  const ability = weaponAttackAbility(name, abilities);
+  const monkWeapon = martial && isMonkWeapon(row);
+  const ability = weaponAttackAbility(name, abilities, monkWeapon);
   const modifier = mod(abilityScore(abilities, ability));
-  const dice = damageDice(row.damage || "");
-  const damage = modifier === 0 || !dice ? dice : `${dice}${fmtMod(modifier)}`;
+  let dice = damageDice(row.damage || "");
+  if (monkWeapon) {
+    const arts = martialArtsDie(context?.level);
+    if (arts && dieValue(arts) > dieValue(dice)) dice = arts;
+  }
+  const archery = styleChosen(context?.fightingStyles, "archery") && row.range === "Ranged" ? 2 : 0;
   return {
     name: row.name || name,
-    bonus: fmtMod(proficiency + modifier),
-    damage,
+    bonus: fmtMod(proficiency + modifier + archery),
+    damage: attackDamage(dice, modifier),
     range: row.range || "",
   };
 }
@@ -598,11 +673,18 @@ export function unarmoredDefenseAc(
  * Worn armor plus Dexterity (capped where the armor says so) and a shield.
  * Without armor: Unarmored Defense, Draconic Resilience, or 10 + Dexterity.
  */
+function defenseBonus(armorName: string | null, fightingStyles: string[]): number {
+  if (!armorName || !styleChosen(fightingStyles, "defense")) return 0;
+  const category = equipmentByName.get(armorName.toLowerCase())?.category || "";
+  return /^(light|medium|heavy)$/i.test(category) ? 1 : 0;
+}
+
 export function formulaArmorClass(
   classId: string,
   abilities: { key: string; score: number }[],
   gear: unknown,
   subclass = "",
+  fightingStyles: string[] = [],
 ): number {
   const dex = mod(abilityScore(abilities, "DEX"));
   const worn = wornPieces(gear);
@@ -610,7 +692,7 @@ export function formulaArmorClass(
   if (worn.armor) {
     const row = equipmentByName.get(worn.armor.toLowerCase());
     const base = row?.ac ? armorClassFromText(row.ac, dex) : null;
-    if (base != null) return base + shield;
+    if (base != null) return base + shield + defenseBonus(worn.armor, fightingStyles);
   }
   const unarmored = unarmoredDefenseAc(classId, abilities, gear);
   if (unarmored != null) return unarmored;
@@ -667,6 +749,7 @@ export function syncAutomaticTotals(
   previousAbilities?: { key: string; score: number }[],
 ): void {
   const prof = Number(draft.vitals.prof) || 0;
+  noteJackOfAllTrades(draft.abilities, jackOfAllTradesBonus(draft, prof));
   for (const skill of draft.skills || []) {
     if (skill.override !== false) continue;
     skill.val = derivedSkillVal(draft.abilities, prof, skill);

@@ -2,6 +2,7 @@
 // tokens; clients look up names from the tokens they can already see.
 // Players never receive entries for GM-layer tokens or tokens on an inactive scene.
 const db = require('./db');
+const { visibleTokenIdSet } = require('./table-routes');
 
 const MAX_ENTRIES = 60;
 const INITIATIVE_MIN = -20;
@@ -32,16 +33,43 @@ function visibleToPlayers(entry) {
   return entry.layer === 'player' && entry.sceneActive === 1;
 }
 
-function encounterView(row, forGm) {
+function publicEntry(entry) {
+  return { id: entry.id, tokenId: entry.tokenId, initiative: entry.initiative };
+}
+
+// When the real turn is hidden, keep the previous combatant a player can see
+// so the list does not go blank and advertise a secret turn.
+function lastVisibleActive(all, activeId, canSee) {
+  const index = all.findIndex((entry) => entry.id === activeId);
+  if (index < 0) return null;
+  for (let step = 0; step < all.length; step += 1) {
+    const entry = all[(index - step + all.length) % all.length];
+    if (canSee(entry)) return entry;
+  }
+  return null;
+}
+
+function encounterView(row, forGm, userId) {
   if (!row) return null;
   const all = orderedEntries(row.id);
-  const entries = forGm ? all : all.filter(visibleToPlayers);
-  const active = entries.find((entry) => entry.id === row.active_entry_id);
+  if (forGm) {
+    const active = all.find((entry) => entry.id === row.active_entry_id);
+    return {
+      id: row.id,
+      round: row.round,
+      activeEntryId: active ? active.id : null,
+      entries: all.map(publicEntry),
+    };
+  }
+  const scene = db.prepare('SELECT id FROM scenes WHERE session_id = ? AND active = 1').get(row.session_id);
+  const visibleIds = scene ? visibleTokenIdSet(scene.id, userId) : new Set();
+  const canSee = (entry) => visibleToPlayers(entry) && visibleIds.has(entry.tokenId);
+  const shown = lastVisibleActive(all, row.active_entry_id, canSee);
   return {
     id: row.id,
     round: row.round,
-    activeEntryId: active ? active.id : null,
-    entries: entries.map((entry) => ({ id: entry.id, tokenId: entry.tokenId, initiative: entry.initiative })),
+    activeEntryId: shown ? shown.id : null,
+    entries: all.filter(canSee).map(publicEntry),
   };
 }
 
@@ -62,12 +90,20 @@ function parseEntry(raw) {
 const INITIATIVE_ERROR = `Initiative must be a whole number from ${INITIATIVE_MIN} to ${INITIATIVE_MAX}.`;
 
 function registerEncounterRoutes(app, deps) {
-  const { requireAuth, isMember, isSessionAdmin, publishToGms, publishToPlayers } = deps;
+  const { requireAuth, isMember, isSessionAdmin, publish, publishToGms } = deps;
 
   function publishEncounter(sessionId) {
     const row = encounterRow(sessionId);
     publishToGms(sessionId, { type: 'encounter', encounter: encounterView(row, true) });
-    publishToPlayers(sessionId, { type: 'encounter', encounter: encounterView(row, false) });
+    const players = db.prepare(
+      "SELECT user_id FROM session_members WHERE session_id = ? AND role != 'gm'"
+    ).all(sessionId);
+    for (const player of players) {
+      publish(sessionId, {
+        type: 'encounter',
+        encounter: encounterView(row, false, player.user_id),
+      }, { userIds: [player.user_id] });
+    }
   }
 
   function memberSession(req, res) {
@@ -98,7 +134,7 @@ function registerEncounterRoutes(app, deps) {
   app.get('/api/sessions/:id/encounter', requireAuth, (req, res) => {
     const session = memberSession(req, res);
     if (!session) return;
-    res.json({ encounter: encounterView(encounterRow(session.id), session.gm) });
+    res.json({ encounter: encounterView(encounterRow(session.id), session.gm, req.user.id) });
   });
 
   // Starting replaces any encounter already running.
@@ -169,7 +205,7 @@ function registerEncounterRoutes(app, deps) {
     if (initiative === null) return res.status(400).json({ error: INITIATIVE_ERROR });
     db.prepare('UPDATE encounter_entries SET initiative = ? WHERE id = ?').run(initiative, entry.id);
     publishEncounter(session.id);
-    res.json({ encounter: encounterView(encounterRow(session.id), session.gm) });
+    res.json({ encounter: encounterView(encounterRow(session.id), session.gm, req.user.id) });
   });
 
   app.delete('/api/sessions/:id/encounter/entries/:entryId', requireAuth, (req, res) => {

@@ -58,10 +58,13 @@ console.log(db.prepare(\`
 
 ## Deleting things
 
+Turn foreign keys on in the script. The app does that on its own connection; a one-off script does not, and without it these deletes do not cascade.
+
 **Delete a user by id** (cascades — also removes their session memberships and every character they own, everywhere):
 ```bash
 node -e "
 const db = require('better-sqlite3')('data.sqlite');
+db.pragma('foreign_keys = ON');
 db.prepare('DELETE FROM users WHERE id = ?').run(1);
 console.log('deleted');
 "
@@ -71,6 +74,7 @@ console.log('deleted');
 ```bash
 node -e "
 const db = require('better-sqlite3')('data.sqlite');
+db.pragma('foreign_keys = ON');
 db.prepare('DELETE FROM users WHERE display_name = ?').run('matt');
 console.log('deleted');
 "
@@ -80,6 +84,7 @@ console.log('deleted');
 ```bash
 node -e "
 const db = require('better-sqlite3')('data.sqlite');
+db.pragma('foreign_keys = ON');
 db.prepare('DELETE FROM characters WHERE id = ?').run(5);
 console.log('deleted');
 "
@@ -89,6 +94,7 @@ console.log('deleted');
 ```bash
 node -e "
 const db = require('better-sqlite3')('data.sqlite');
+db.pragma('foreign_keys = ON');
 db.prepare('DELETE FROM sessions WHERE id = ?').run(2);
 console.log('deleted');
 "
@@ -105,13 +111,13 @@ sudo systemctl start dnd-app
 
 ## Fixing an account
 
-**Reset someone's password** (they forgot it — no in-app reset flow exists yet):
+**Reset someone's password** (they forgot it — no in-app reset flow exists yet). `session_generation` goes up so browsers that are already logged in are signed out; they sign in again with the new password. The admin page reset does the same. The column is added the next time the app starts.
 ```bash
 node -e "
 const bcrypt = require('bcryptjs');
 const db = require('better-sqlite3')('data.sqlite');
 const hash = bcrypt.hashSync('theirNewPassword123', 10);
-db.prepare('UPDATE users SET password_hash = ? WHERE display_name = ?').run(hash, 'matt');
+db.prepare('UPDATE users SET password_hash = ?, session_generation = session_generation + 1 WHERE display_name = ?').run(hash, 'matt');
 console.log('password reset');
 "
 ```

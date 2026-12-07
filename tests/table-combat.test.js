@@ -177,7 +177,7 @@ test('players never see initiative entries for GM-layer tokens', async () => {
 
   const playerView = await call(player, 'GET', `/api/sessions/${sessionId}/encounter`);
   assert.deepEqual(playerView.body.encounter.entries.map((e) => e.tokenId), [hero.id]);
-  assert.equal(playerView.body.encounter.activeEntryId, null);
+  assert.equal(playerView.body.encounter.activeEntryId, playerView.body.encounter.entries[0].id);
   await flush(gm, sessionId, [playerStream]);
   for (const event of playerStream.events.filter((e) => e.type === 'encounter' && e.encounter)) {
     assert.ok(event.encounter.entries.every((e) => e.tokenId !== lurker.id));
@@ -274,7 +274,7 @@ test('the roller or a GM can apply damage to an NPC once', async () => {
   gmStream.close();
 });
 
-test('a GM can apply a player damage roll, and a character target is left alone', async () => {
+test('a GM can apply a player damage roll once, including to a character', async () => {
   const { gm, player, sessionId, sceneId, npcId } = await sceneWithNpc();
   const wolf = await placeToken(gm, sessionId, sceneId, { npcId, name: 'Wolf' });
   const character = await characterFor(player, sessionId, { ac: 16, hpCur: 20, hpMax: 24, conditions: '' });
@@ -291,9 +291,14 @@ test('a GM can apply a player damage roll, and a character target is left alone'
     label: 'Bite damage → Vessa', detail: '1d6', total: 5, kind: 'damage', targetTokenId: hero.id,
   });
   assert.equal((await call(player, 'POST', `/api/sessions/${sessionId}/rolls/${sheetRoll.body.roll.id}/apply`)).status, 400);
-  assert.equal((await call(gm, 'POST', `/api/sessions/${sessionId}/rolls/${sheetRoll.body.roll.id}/apply`)).status, 400);
+  const toSheet = await call(gm, 'POST', `/api/sessions/${sessionId}/rolls/${sheetRoll.body.roll.id}/apply`);
+  assert.equal(toSheet.status, 200, JSON.stringify(toSheet.body));
   const sheet = await call(player, 'GET', `/api/characters/${character.id}`);
-  assert.equal(sheet.body.data.vitals.hpCur, 20);
+  assert.equal(sheet.body.data.vitals.hpCur, 15);
+  const again = await call(gm, 'POST', `/api/sessions/${sessionId}/rolls/${sheetRoll.body.roll.id}/apply`);
+  assert.equal(again.status, 409);
+  const stillSheet = await call(player, 'GET', `/api/characters/${character.id}`);
+  assert.equal(stillSheet.body.data.vitals.hpCur, 15);
   const untargeted = await call(player, 'POST', `/api/sessions/${sessionId}/rolls`, { label: 'Loose', total: 3, kind: 'damage' });
   assert.equal((await call(player, 'POST', `/api/sessions/${sessionId}/rolls/${untargeted.body.roll.id}/apply`)).status, 400);
 });

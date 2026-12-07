@@ -211,7 +211,7 @@ test("spell attack and save DC follow the class spellcasting ability and profici
   assert.equal(sheet.cantrips[0].bonus, "+6");
 });
 
-test("slot totals follow the class table and used slots never exceed the total", () => {
+test("slot totals follow the class table and spent pips stay on a tier the table dropped", () => {
   const sheet = sorcerer();
   applyDerived(sheet);
   sheet.vitals.level = 5;
@@ -225,7 +225,11 @@ test("slot totals follow the class table and used slots never exceed the total",
   sheet.slots[2].used = 2;
   sheet.vitals.level = 1;
   applyDerived(sheet);
-  assert.deepEqual(sheet.slots, [{ level: 1, total: 2, used: 2 }]);
+  assert.deepEqual(sheet.slots, [
+    { level: 1, total: 2, used: 2 },
+    { level: 2, total: 3, used: 1 },
+    { level: 3, total: 2, used: 2 },
+  ]);
 });
 
 test("species darkvision comes from the species and lineage", () => {

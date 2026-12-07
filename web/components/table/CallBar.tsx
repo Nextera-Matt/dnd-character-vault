@@ -98,6 +98,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   const mutedRef = useRef(false);
   const cameraOnRef = useRef(false);
   const registerCallRef = useRef<(presence: { muted: boolean; camera: boolean }) => Promise<void>>(async () => undefined);
+  const leaveRef = useRef<() => Promise<void>>(async () => undefined);
   meIdRef.current = meId;
   qualityRef.current = quality;
   joinedRef.current = joined;
@@ -436,11 +437,54 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
           console.error("Could not rejoin the call", err);
         });
     });
+    let closed = false;
+    let checking = false;
+    async function leaveIfRemoved(refreshCall: boolean) {
+      if (closed || checking) return;
+      checking = true;
+      try {
+        const data = await api<{ members?: { id: number }[] }>(`/api/sessions/${sessionId}`);
+        const ids = new Set((data.members || []).map((member) => member.id));
+        if (!ids.has(meIdRef.current)) {
+          if (joinedRef.current) await leaveRef.current();
+          return;
+        }
+        setPeers((prev) => prev.filter((peer) => ids.has(peer.userId)));
+        for (const id of [...pcs.current.keys()]) {
+          if (!ids.has(id)) closePeer(id);
+        }
+        if (refreshCall && joinedRef.current) {
+          await api(`/api/sessions/${sessionId}/call/state`, {
+            method: "PATCH",
+            body: JSON.stringify({ muted: mutedRef.current, camera: cameraOnRef.current }),
+          }).catch((err: unknown) => {
+            console.error("Could not refresh the call after a membership change", err);
+          });
+        }
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+          if (joinedRef.current) await leaveRef.current();
+          return;
+        }
+        console.error("Could not tell whether this player is still in the session", err);
+      } finally {
+        checking = false;
+      }
+    }
+    source.onerror = () => {
+      void leaveIfRemoved(false);
+    };
+    source.addEventListener("members-changed", () => {
+      void leaveIfRemoved(true);
+    });
     source.addEventListener("call-join", onJoin);
     source.addEventListener("call-leave", onLeave);
     source.addEventListener("call-state", onState);
     source.addEventListener("call-signal", onSignalEvent);
-    return () => source.close();
+    return () => {
+      closed = true;
+      source.close();
+    };
   }, [sessionId]);
 
   const stopMusic = useRef(music.stop);
@@ -626,6 +670,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
       console.error("Could not leave the call", err);
     }
   }
+  leaveRef.current = leave;
 
   async function toggleMute() {
     const next = !muted;

@@ -22,20 +22,15 @@ CREATE TABLE IF NOT EXISTS users (
 // re-acquired that way. ALTER TABLE ADD COLUMN has no "IF NOT EXISTS" in
 // SQLite, so check the schema first — this needs to run safely every time
 // the app starts, not just on a fresh database.
+//
+// SITE_ADMIN_NAME is applied only on the startup that adds the column (a
+// fresh database, or the first run after the column appears). Doing it
+// whenever no site_admin row exists would promote a later signup of that
+// display name after the last admin was deleted.
 const userColumns = db.prepare("PRAGMA table_info(users)").all();
 if (!userColumns.some(c => c.name === 'role')) {
   db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'player'");
-}
-
-// One-time bootstrap: if no one holds the site_admin role yet (either a
-// fresh install, or the first run after this migration), and the old
-// SITE_ADMIN_NAME env var is still set, promote whichever account currently
-// matches it — preserves whoever was already the de facto admin, so this
-// transition doesn't lock anyone out. After this runs once, the role column
-// is the only thing that matters; SITE_ADMIN_NAME becomes inert.
-{
-  const hasAdmin = db.prepare("SELECT 1 FROM users WHERE role = 'site_admin'").get();
-  if (!hasAdmin && process.env.SITE_ADMIN_NAME) {
+  if (process.env.SITE_ADMIN_NAME) {
     const candidate = db.prepare('SELECT id FROM users WHERE display_name = ?').get(process.env.SITE_ADMIN_NAME);
     if (candidate) {
       db.prepare("UPDATE users SET role = 'site_admin' WHERE id = ?").run(candidate.id);

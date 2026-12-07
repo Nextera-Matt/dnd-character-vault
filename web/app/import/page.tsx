@@ -9,6 +9,11 @@ import type { CharacterData } from "@/lib/types";
 
 type ParseOut = { data: CharacterData; warnings: string[] };
 
+function backstoryPreview(html: string): string {
+  const text = html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  return text || "(none found)";
+}
+
 function ImportInner() {
   const router = useRouter();
   const sessionId = useSearchParams().get("sessionId");
@@ -152,6 +157,7 @@ function ImportInner() {
               {[
                 ["Name", parsed.data.charName],
                 ["Class / Species", parsed.data.subtitle.replace(/&middot;/g, "·")],
+                ["Level", parsed.data.vitals.level ?? "—"],
                 ["AC", parsed.data.vitals.ac],
                 ["HP", `${parsed.data.vitals.hpCur} / ${parsed.data.vitals.hpMax}`],
                 ["Abilities found", `${parsed.data.abilities.length} of 6`],
@@ -159,10 +165,18 @@ function ImportInner() {
                 ["Languages", parsed.data.languages.join(", ") || "(none found)"],
                 ["Gear items", parsed.data.gear.length],
                 ["Gold", `${parsed.data.vitals.gold} gp`],
+                ["Backstory", backstoryPreview(parsed.data.backstoryHTML)],
               ].map(([k, v]) => (
-                <div key={String(k)} className="flex justify-between py-1 border-b border-dotted border-[var(--hairline)]">
+                <div
+                  key={String(k)}
+                  className={`flex justify-between gap-4 py-1 border-b border-dotted border-[var(--hairline)] ${k === "Backstory" ? "flex-col sm:flex-row" : ""}`}
+                >
                   <span>{k}</span>
-                  <span className="font-[family-name:var(--font-mono)] text-[var(--veil)]">{String(v)}</span>
+                  <span
+                    className={`font-[family-name:var(--font-mono)] text-[var(--veil)] ${k === "Backstory" ? "whitespace-pre-wrap sm:max-w-[70%] sm:text-right" : ""}`}
+                  >
+                    {String(v)}
+                  </span>
                 </div>
               ))}
             </div>

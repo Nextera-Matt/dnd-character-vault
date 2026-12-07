@@ -189,18 +189,56 @@ export function abilityScore(abilities: { key: string; score: number }[], key: s
   return abilities.find((a) => a.key === key)?.score ?? 10;
 }
 
-export function derivedInit(abilities: { key: string; score: number }[]): string {
-  return fmtMod(mod(abilityScore(abilities, "DEX")));
+/**
+ * Auto initiative and skills are read back from the ability list alone.
+ * Jack of All Trades is stored on that list so the readout matches the saved bonus.
+ */
+const jackOfAllTradesByAbilities = new WeakMap<object, number>();
+
+/** Half proficiency, rounded down, from bard level 2. Otherwise 0. */
+export function jackOfAllTradesBonus(
+  data: {
+    level?: unknown;
+    subtitle?: string;
+    vitals?: { level?: unknown; prof?: number };
+    choices?: { classId?: string };
+    traits?: { title?: string; body?: string }[];
+    cantrips?: { tag?: string }[];
+    prepared?: { tag?: string }[];
+  },
+  proficiency?: number,
+): number {
+  if (detectSheetClass(data) !== "bard") return 0;
+  const level = characterLevel(data);
+  if (level == null || level < 2) return 0;
+  const prof = Math.floor(Number(proficiency ?? data.vitals?.prof) || 0);
+  if (prof <= 0) return 0;
+  return Math.floor(prof / 2);
+}
+
+export function noteJackOfAllTrades(abilities: object, bonus: number): void {
+  jackOfAllTradesByAbilities.set(abilities, Math.max(0, Math.floor(bonus)));
+}
+
+function jackOn(abilities: object, explicit?: number): number {
+  if (explicit != null) return Math.max(0, Math.floor(explicit));
+  return jackOfAllTradesByAbilities.get(abilities) ?? 0;
+}
+
+export function derivedInit(abilities: { key: string; score: number }[], untrainedBonus?: number): string {
+  return fmtMod(mod(abilityScore(abilities, "DEX")) + jackOn(abilities, untrainedBonus));
 }
 
 export function derivedSkillVal(
   abilities: { key: string; score: number }[],
   prof: number,
   skill: { name: string; proficient?: boolean; expertise?: boolean },
+  untrainedBonus?: number,
 ): string {
   const abi = SKILL_ABILITY[skill.name] || "INT";
-  const bonus = skill.proficient ? (Number(prof) || 0) * (skill.expertise ? 2 : 1) : 0;
-  return fmtMod(mod(abilityScore(abilities, abi)) + bonus);
+  const trained = skill.proficient ? (Number(prof) || 0) * (skill.expertise ? 2 : 1) : 0;
+  const jack = skill.proficient ? 0 : jackOn(abilities, untrainedBonus);
+  return fmtMod(mod(abilityScore(abilities, abi)) + trained + jack);
 }
 
 /** Auto skills follow the ability. An overridden skill keeps the number the player typed. */
@@ -346,16 +384,14 @@ export function hasElvenLineage(data: {
 }
 
 const OTHER_FEATURE_TAG = /magic initiate|elven lineage|lineage|species|racial|feat/i;
-const NOT_SORCERER_CANTRIPS = new Set(["mage hand", "toll the dead", "prestidigitation"]);
-const NOT_SORCERER_PREPARED = new Set(["shield", "detect magic", "darkness"]);
 
 function spellName(card: { name?: string }): string {
   return (card.name || "").trim();
 }
 
-function countsAsSorcererList(card: { name?: string; tag?: string }, excluded: Set<string>): boolean {
-  const name = spellName(card).toLowerCase();
-  if (!name || excluded.has(name)) return false;
+/** A class-list spell counts. A spell granted by another feature does not, whatever its name is. */
+function countsAsSorcererList(card: { name?: string; tag?: string }): boolean {
+  if (!spellName(card)) return false;
   const tag = card.tag || "";
   if (OTHER_FEATURE_TAG.test(tag)) return false;
   if (!tag.trim()) return true;
@@ -363,11 +399,11 @@ function countsAsSorcererList(card: { name?: string; tag?: string }, excluded: S
 }
 
 export function sorcererCantrips<T extends { name?: string; tag?: string }>(cantrips: T[]): T[] {
-  return cantrips.filter((card) => countsAsSorcererList(card, NOT_SORCERER_CANTRIPS));
+  return cantrips.filter((card) => countsAsSorcererList(card));
 }
 
 export function sorcererPrepared<T extends { name?: string; tag?: string }>(prepared: T[]): T[] {
-  return prepared.filter((card) => countsAsSorcererList(card, NOT_SORCERER_PREPARED));
+  return prepared.filter((card) => countsAsSorcererList(card));
 }
 
 export type LevelUpSpellCard = {
@@ -384,11 +420,11 @@ export type LevelUpSpellCard = {
 // Attack or damage only. Anything not listed stays blank so the sheet does not invent a roll.
 const CANTRIP_ROLLS: Record<string, { attack?: boolean; damage: string }> = {
   "acid splash": { damage: "1d6" },
-  "chill touch": { attack: true, damage: "1d8" },
-  "eldritch blast": { attack: true, damage: "1d10" },
+  "chill touch": { attack: true, damage: "1d10" },
+  "eldritch blast": { attack: true, damage: "1d10", beams: true },
   "fire bolt": { attack: true, damage: "1d10" },
   "mind sliver": { damage: "1d6" },
-  "poison spray": { damage: "1d12" },
+  "poison spray": { attack: true, damage: "1d12" },
   "ray of frost": { attack: true, damage: "1d8" },
   "shocking grasp": { attack: true, damage: "1d8" },
   "sorcerous burst": { attack: true, damage: "1d8" },
@@ -445,7 +481,7 @@ function spellLookupKey(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-export function knownSpellRoll(name: string): { attack?: boolean; damage: string } | undefined {
+export function knownSpellRoll(name: string): { attack?: boolean; damage: string; beams?: boolean } | undefined {
   const key = spellLookupKey(name);
   return CANTRIP_ROLLS[key] || PREPARED_ROLLS[key];
 }

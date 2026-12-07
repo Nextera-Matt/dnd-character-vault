@@ -10,6 +10,27 @@ import { ApiError, api, utcStamp } from "@/lib/api";
 import { sendCombatEdit, type CombatResult } from "@/lib/combat";
 import type { MeUser, SessionCharacter, SessionDetail, SessionMember, SessionRole, SessionRoll } from "@/lib/types";
 
+function mergeRoster(
+  current: SessionCharacter[],
+  incoming: SessionCharacter[],
+  started: ReadonlyMap<number, string>,
+): SessionCharacter[] {
+  const currentById = new Map(current.map((character) => [character.id, character]));
+  const seen = new Set<number>();
+  const merged = incoming.map((next) => {
+    seen.add(next.id);
+    const prev = currentById.get(next.id);
+    if (prev && prev.updatedAt > next.updatedAt) return prev;
+    return next;
+  });
+  for (const prev of current) {
+    if (seen.has(prev.id)) continue;
+    const baseline = started.get(prev.id);
+    if (baseline == null || prev.updatedAt > baseline) merged.push(prev);
+  }
+  return merged;
+}
+
 function SessionInner() {
   const router = useRouter();
   const params = useSearchParams();
@@ -26,6 +47,7 @@ function SessionInner() {
   const meIdRef = useRef<number | null>(null);
   const charactersRef = useRef<SessionCharacter[]>([]);
   const hpChain = useRef(new Map<number, Promise<void>>());
+  const loadSeq = useRef(0);
 
   function rememberCharacters(next: SessionCharacter[]) {
     charactersRef.current = next;
@@ -34,29 +56,35 @@ function SessionInner() {
 
   async function load() {
     if (!sessionId) return;
+    const seq = ++loadSeq.current;
+    const started = new Map(charactersRef.current.map((character) => [character.id, character.updatedAt]));
     try {
       const meData = await api<{ user: MeUser }>("/api/me");
+      if (seq !== loadSeq.current) return;
       meIdRef.current = meData.user.id;
       setMeId(meData.user.id);
     } catch {
+      if (seq !== loadSeq.current) return;
       router.replace("/");
       return;
     }
     try {
       const s = await api<SessionDetail>(`/api/sessions/${sessionId}`);
-      setSession(s);
       const [chars, log] = await Promise.all([
         api<{ characters: SessionCharacter[]; limit: number; countForYou: number }>(
           `/api/sessions/${sessionId}/characters`,
         ),
         api<{ rolls: SessionRoll[] }>(`/api/sessions/${sessionId}/rolls`),
       ]);
+      if (seq !== loadSeq.current) return;
+      setSession(s);
       setLimit(chars.limit);
       setCountForYou(chars.countForYou);
-      rememberCharacters(chars.characters);
+      rememberCharacters(mergeRoster(charactersRef.current, chars.characters, started));
       setRolls(log.rolls);
       setMissing(false);
     } catch (err) {
+      if (seq !== loadSeq.current) return;
       if (err instanceof ApiError) setMissing(true);
     }
   }
@@ -239,7 +267,13 @@ function SessionInner() {
     if (!current || !sessionId) return;
     try {
       const saved: CombatResult = await sendCombatEdit(sessionId, current, { hpChange });
-      rememberCharacters(charactersRef.current.map((c) => (c.id === id ? { ...c, ...saved } : c)));
+      rememberCharacters(
+        charactersRef.current.map((c) => {
+          if (c.id !== id) return c;
+          if (c.updatedAt > saved.updatedAt) return c;
+          return { ...c, ...saved };
+        }),
+      );
       setTableError("");
     } catch (err) {
       console.error("Combat edit failed", { characterId: id, err });

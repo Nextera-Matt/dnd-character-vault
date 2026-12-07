@@ -1,4 +1,13 @@
-export const GLOSSARY = [
+import glossaryJson from "../public/data/srd-glossary.json";
+
+export type GlossaryEntry = {
+  term: string;
+  cat: string;
+  desc: string;
+  summary?: string;
+};
+
+const PLAYER_AID: GlossaryEntry[] = [
   { term: "Strength", cat: "Ability", desc: "Physical power — melee attacks, carrying capacity, and Athletics checks." },
   { term: "Dexterity", cat: "Ability", desc: "Agility and reflexes — AC, initiative, ranged attacks, and Acrobatics/Stealth/Sleight of Hand." },
   { term: "Constitution", cat: "Ability", desc: "Health and stamina — hit points and Concentration saves." },
@@ -23,22 +32,20 @@ export const GLOSSARY = [
   { term: "Sleight of Hand", cat: "Skill (Dex)", desc: "Manual trickery — palming an object, picking a pocket, planting something unnoticed." },
   { term: "Stealth", cat: "Skill (Dex)", desc: "Concealing yourself from enemies, slipping past guards, sneaking up on someone." },
   { term: "Survival", cat: "Skill (Wis)", desc: "Tracking, foraging, navigating the wilds, predicting weather." },
-  { term: "Blinded", cat: "Condition", desc: "Can't see; automatically fails checks needing sight. Attacks against you have advantage; your attacks have disadvantage." },
-  { term: "Charmed", cat: "Condition", desc: "Can't attack the charmer or target them with harmful abilities. The charmer has advantage on social checks against you." },
-  { term: "Deafened", cat: "Condition", desc: "Can't hear; automatically fails checks needing hearing." },
-  { term: "Frightened", cat: "Condition", desc: "Disadvantage on checks and attacks while the source of fear is in sight; can't willingly move closer to it." },
-  { term: "Grappled", cat: "Condition", desc: "Speed becomes 0. Ends if the grappler is incapacitated or you're moved out of the grappler's reach." },
-  { term: "Incapacitated", cat: "Condition", desc: "Can't take actions or reactions." },
-  { term: "Invisible", cat: "Condition", desc: "Can't be seen without magic. Counts as heavily obscured. Attacks against you have disadvantage; your attacks have advantage." },
-  { term: "Paralyzed", cat: "Condition", desc: "Incapacitated, can't move or speak. Auto-fails Str/Dex saves. Attacks have advantage, and hits within 5ft are automatic crits." },
-  { term: "Petrified", cat: "Condition", desc: "Transformed to stone, incapacitated, unaware. Resistant to all damage; immune to poison and disease." },
-  { term: "Poisoned", cat: "Condition", desc: "Disadvantage on attack rolls and ability checks." },
-  { term: "Prone", cat: "Condition", desc: "Can only crawl unless standing up. Disadvantage on attacks. Melee attacks against you have advantage; ranged attacks against you have disadvantage." },
-  { term: "Restrained", cat: "Condition", desc: "Speed 0, disadvantage on attacks and Dex saves. Attacks against you have advantage; your attacks have disadvantage." },
-  { term: "Stunned", cat: "Condition", desc: "Incapacitated, can't move, can speak only falteringly. Auto-fails Str/Dex saves. Attacks against you have advantage." },
-  { term: "Unconscious", cat: "Condition", desc: "Incapacitated, can't move or speak, unaware of surroundings. Drops what you're holding, falls prone. Auto-fails Str/Dex saves. Attacks have advantage, and hits within 5ft are automatic crits." },
-  { term: "Advantage", cat: "Rule", desc: "Roll two d20s, take the higher result." },
-  { term: "Disadvantage", cat: "Rule", desc: "Roll two d20s, take the lower result. Cancels out with Advantage if you have both — roll once normally." },
-  { term: "Passive Perception", cat: "Rule", desc: "10 + your Perception modifier. Used instead of rolling when you're not actively searching." },
-  { term: "Concentration", cat: "Rule", desc: "Some spells require it — taking damage forces a Constitution save (DC 10 or half the damage, whichever is higher) or the spell ends." },
-] as const;
+];
+
+const CONCENTRATING: GlossaryEntry = {
+  term: "Concentrating",
+  cat: "Condition",
+  summary: "A spell you are holding that requires concentration.",
+  desc: "A spell you are holding that requires concentration. The Rules Glossary entry is Concentration.",
+};
+
+const srd = glossaryJson as GlossaryEntry[];
+
+export const GLOSSARY: GlossaryEntry[] = [
+  ...PLAYER_AID,
+  ...srd.filter((entry) => entry.cat === "Condition"),
+  CONCENTRATING,
+  ...srd.filter((entry) => entry.cat !== "Condition"),
+];

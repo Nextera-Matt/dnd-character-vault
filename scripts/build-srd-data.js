@@ -130,6 +130,7 @@ if (!goblinBoss || goblinBoss.ac !== 17 || goblinBoss.hp !== 21 || goblinBoss.ac
 }
 
 const { parseClasses } = require('./srd-extract');
+const { readBackgrounds, readGlossary, readSpecies } = require('./srd-rules');
 const extracted = parseClasses(srcRoot);
 const catalog = {
   classes: extracted.classes,
@@ -171,6 +172,9 @@ for (const outDir of outDirs) {
   fs.writeFileSync(path.join(outDir, 'srd-equipment.json'), JSON.stringify(extracted.equipment));
   fs.writeFileSync(path.join(outDir, 'srd-classes.json'), JSON.stringify(catalog));
   fs.writeFileSync(path.join(outDir, 'srd-monsters.json'), JSON.stringify(monsters));
+  fs.writeFileSync(path.join(outDir, 'srd-backgrounds.json'), JSON.stringify(readBackgrounds(srcRoot)));
+  fs.writeFileSync(path.join(outDir, 'srd-species.json'), JSON.stringify(readSpecies(srcRoot)));
+  fs.writeFileSync(path.join(outDir, 'srd-glossary.json'), JSON.stringify(readGlossary(srcRoot)));
 }
 
 console.log(`Parsed ${spells.length} spells, ${items.length} magic items, ${extracted.equipment.length} equipment entries, ${extracted.classes.length} classes, ${monsters.length} monsters.`);

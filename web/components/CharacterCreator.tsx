@@ -38,6 +38,16 @@ import {
   type SpeciesBuild,
   type SpeciesDef,
 } from "@/lib/species";
+import {
+  GAMING_SETS,
+  applyBackgroundGrants,
+  backgroundById,
+  backgroundCatalog,
+  backgroundOption,
+  bumpedScores,
+  scoreBumpBlockers,
+  type ScoreBump,
+} from "@/lib/backgrounds";
 import type { CharacterData } from "@/lib/types";
 
 function stepsFor(species: SpeciesDef | undefined, build: SpeciesBuild): { id: string; label: string }[] {
@@ -50,6 +60,7 @@ function stepsFor(species: SpeciesDef | undefined, build: SpeciesBuild): { id: s
   if (build.feat === "Skilled") steps.push({ id: "featSkills", label: "Skilled" });
   if (species?.lineage && lineageOption(species, build.lineageId || "")?.cantripChoice) steps.push({ id: "cantrip", label: "Cantrip" });
   steps.push(
+    { id: "background", label: "Background" },
     { id: "class", label: "Class" },
     { id: "scores", label: "Scores" },
     { id: "grants", label: "Grants" },
@@ -94,7 +105,13 @@ export function CharacterCreator({
   const [typedLang, setTypedLang] = useState("");
   const [langsDone, setLangsDone] = useState(false);
   const [featuresDone, setFeaturesDone] = useState(false);
-  const [gearDone, setGearDone] = useState("");
+  const [backgroundId, setBackgroundId] = useState(saved.background);
+  const [backgroundTool, setBackgroundTool] = useState(saved.backgroundTool);
+  const [bumpMode, setBumpMode] = useState<ScoreBump["mode"]>(saved.backgroundMode);
+  const [plusTwo, setPlusTwo] = useState(saved.backgroundPlusTwo);
+  const [plusOne, setPlusOne] = useState(saved.backgroundPlusOne);
+  const [classGear, setClassGear] = useState("");
+  const [backgroundGear, setBackgroundGear] = useState<"A" | "B" | "">(saved.backgroundPackage === "A" || saved.backgroundPackage === "B" ? saved.backgroundPackage : "");
   const [name, setName] = useState(() => finishedCharacterName(data.charName) || "");
   const [savedName, setSavedName] = useState(() => finishedCharacterName(data.charName) || "");
   const [nameNote, setNameNote] = useState("");
@@ -108,12 +125,14 @@ export function CharacterCreator({
       feat: saved.speciesFeat,
       featSkills: saved.speciesFeatSkills,
       lineageCantrip: saved.speciesCantrip,
-    }, saved.classId || classDef?.id || "", saved.speciesGranted);
+    }, saved.classId || classDef?.id || "", saved.speciesGranted, saved.background);
     return finishedCharacterName(data.charName) ? resume : "species";
   });
   const [continued, setContinued] = useState(false);
 
   const species = speciesById(speciesId);
+  const background = backgroundById(backgroundId);
+  const bump: ScoreBump = { mode: bumpMode, plusTwo, plusOne };
   const chosenClass = classDef || classById(classId);
   const profile = chosenClass ? creationProfile(chosenClass.id) : undefined;
   const build: SpeciesBuild = { speciesId, size, lineageId, spellAbility, skill: speciesSkill, feat, featSkills, lineageCantrip };
@@ -121,11 +140,11 @@ export function CharacterCreator({
   const current = steps.find((step) => step.id === stepId) || steps[0];
   const preview = resolveSpeciesGrants(build);
   const blockers = speciesGrantBlockers(build);
-  const finished = Boolean(chosenClass && profile && scoresDone && grantsDone && skillsDone && langsDone && featuresDone && gearDone);
+  const finished = Boolean(chosenClass && profile && background && scoresDone && grantsDone && skillsDone && langsDone && featuresDone && classGear && backgroundGear);
   if (finished && continued) return <p className="guide-done">Creation is on the sheet.</p>;
 
   const kit = profile;
-  const offer = kit && preview ? classSkillOffer(kit, preview.skills.map((skill) => skill.name)) : null;
+  const offer = kit && preview ? classSkillOffer(kit, [...preview.skills.map((skill) => skill.name), ...(background?.skills || [])]) : null;
   const saves = kit ? kit.saves.map((key) => ABILITY_LABEL[key]).join(" and ") : "";
   const assignment = pool ? assignmentFromSlots(pool, slots) : null;
   const languageChoices = [
@@ -200,13 +219,23 @@ export function CharacterCreator({
   }
 
   function acceptScores() {
-    if (!pool || !assignment || !kit) {
-      setScoreNote(kit ? "Assign each of the six scores once." : "Choose a class before scores.");
+    if (!pool || !assignment || !kit || !background) {
+      setScoreNote(!kit ? "Choose a class before scores." : !background ? "Choose a background before scores." : "Assign each of the six scores once.");
+      return;
+    }
+    const blockers = scoreBumpBlockers(background, bump);
+    if (blockers.length) {
+      setScoreNote(blockers.join(" "));
       return;
     }
     onPatch((draft) => {
-      const scored = assignAbilityScores(draft.abilities, assignment);
+      const scored = bumpedScores(assignAbilityScores(draft.abilities, assignment), background, bump);
       draft.abilities = applySavingThrows(scored, kit.saves);
+      const choices = readChoices(draft.choices);
+      choices.backgroundMode = bump.mode === "even" ? "even" : "split";
+      choices.backgroundPlusTwo = bump.mode === "split" ? plusTwo.toUpperCase() : "";
+      choices.backgroundPlusOne = bump.mode === "split" ? plusOne.toUpperCase() : "";
+      draft.choices = choices;
     });
     setScoresDone(true);
     setScoreNote("");
@@ -214,13 +243,55 @@ export function CharacterCreator({
   }
 
   function keepDefaults() {
-    if (!kit) return;
+    if (!kit || !background) return;
+    const blockers = scoreBumpBlockers(background, bump);
+    if (blockers.length) {
+      setScoreNote(blockers.join(" "));
+      return;
+    }
     onPatch((draft) => {
-      draft.abilities = applySavingThrows(draft.abilities, kit.saves);
+      draft.abilities = applySavingThrows(bumpedScores(draft.abilities, background, bump), kit.saves);
+      const choices = readChoices(draft.choices);
+      choices.backgroundMode = bump.mode === "even" ? "even" : "split";
+      choices.backgroundPlusTwo = bump.mode === "split" ? plusTwo.toUpperCase() : "";
+      choices.backgroundPlusOne = bump.mode === "split" ? plusOne.toUpperCase() : "";
+      draft.choices = choices;
     });
     setScoresDone(true);
     setScoreNote("");
     go("scores", build);
+  }
+
+  function writeGear(nextClass: string, nextBackground: "" | "A" | "B") {
+    if (!kit || !background) return;
+    const packs = [
+      kit.options.find((option) => option.id === nextClass),
+      nextBackground ? backgroundOption(background, nextBackground) : undefined,
+    ].filter((option): option is StartingOption => Boolean(option));
+    if (!packs.length) return;
+    onPatch((draft) => {
+      const prof = Number(draft.vitals.prof);
+      const proficiency = Number.isFinite(prof) ? prof : 2;
+      const gear: CharacterData["gear"] = [];
+      const attacks: CharacterData["attacks"] = [];
+      let gold = 0;
+      for (const option of packs) {
+        const result = applyStartingPackage(option, draft.abilities, proficiency);
+        gear.push(...result.gear);
+        for (const attack of result.attacks) {
+          if (!attacks.some((row) => row.name.toLowerCase() === attack.name.toLowerCase())) attacks.push(attack);
+        }
+        gold += result.gold;
+      }
+      draft.gear = gear;
+      draft.attacks = attacks;
+      draft.vitals.gold = gold;
+      if (nextBackground) {
+        const choices = readChoices(draft.choices);
+        choices.backgroundPackage = nextBackground;
+        draft.choices = choices;
+      }
+    });
   }
 
   function toggleSkill(name: string) {
@@ -279,7 +350,7 @@ export function CharacterCreator({
           <label className="mt-4 block">
             <span className="step-kicker">Name</span>
             <input
-              className="mt-1 block w-full border-0 border-b-2 border-[var(--gold)] bg-transparent py-2 font-[family-name:var(--font-cinzel)] text-[clamp(1.8rem,5vw,2.75rem)] leading-tight text-[var(--ink)] outline-none placeholder:text-[var(--ink-dim)]"
+              className="display-name mt-1 block w-full border-0 border-b border-[var(--hairline)] bg-transparent py-2 text-[clamp(1.8rem,5vw,2.75rem)] leading-tight outline-none placeholder:text-[var(--ink-dim)] focus:border-[var(--gold)]"
               aria-label="Character name"
               placeholder="Character"
               autoComplete="off"
@@ -546,9 +617,67 @@ export function CharacterCreator({
         </>
       ) : null}
 
+      {current.id === "background" ? (
+        <>
+          <p className="step-help">
+            The SRD prints four backgrounds. One ability goes up by 2 and another by 1, or all three go up by 1. That increase is applied when you accept ability scores. The feat, two skills, and tool are written now.
+          </p>
+          <div className="pick-grid">
+            {backgroundCatalog().map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={`pick-card${backgroundId === entry.id ? " is-selected" : ""}`}
+                aria-pressed={backgroundId === entry.id}
+                onClick={() => {
+                  setBackgroundId(entry.id);
+                  setBackgroundTool(entry.tool);
+                }}
+              >
+                <span>{entry.name}</span>
+                <span className="pick-note">
+                  {entry.abilities.join(", ")}. {entry.spellList ? `${entry.feat} (${entry.spellList})` : entry.feat}. {entry.skills.join(" and ")}. {entry.tool || entry.toolChoice}.
+                </span>
+              </button>
+            ))}
+          </div>
+          {background?.toolChoice ? (
+            <>
+              <p className="step-help">Soldier asks for one kind of gaming set.</p>
+              <div className="chip-row">
+                {GAMING_SETS.map((name) => (
+                  <button key={name} type="button" className="pick-chip" aria-pressed={backgroundTool === name} onClick={() => setBackgroundTool(name)}>
+                    {name}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!background || (Boolean(background.toolChoice) && !backgroundTool)}
+              onClick={() => {
+                if (!background) return;
+                let wrote = false;
+                onPatch((draft) => {
+                  wrote = Boolean(applyBackgroundGrants(draft, background.id, backgroundTool));
+                });
+                if (!wrote) return;
+                setBackgroundId(background.id);
+                go("background", build);
+              }}
+            >
+              Use this background
+            </button>
+          </div>
+        </>
+      ) : null}
+
       {current.id === "class" ? (
         <>
-          <p className="step-help">Class comes after species. Class skills are extra picks and do not spend a choice on a skill the species already granted.</p>
+          <p className="step-help">Class comes after the background. Class skills are extra picks and do not spend a choice on a skill the species or the background already granted.</p>
           <div className="pick-grid">
             {classCatalog().map((entry) => (
               <button
@@ -580,8 +709,34 @@ export function CharacterCreator({
         ) : (
           <>
             <p className="step-help">
-              Primary ability: {chosenClass.primaryAbilityText}. Place the highest score there if you want the suggested spread. Nothing is written until you accept it.
+              Primary ability: {chosenClass.primaryAbilityText}. Place the highest score there if you want the suggested spread. {background ? `${background.name} then adds +2 and +1, or +1 to each of ${background.abilities.join(", ")}. None of those increases can raise a score above 20.` : ""} Nothing is written until you accept it.
             </p>
+            {background ? (
+              <div className="pick-grid">
+                <button type="button" className={`pick-card${bumpMode === "split" ? " is-selected" : ""}`} aria-pressed={bumpMode === "split"} onClick={() => setBumpMode("split")}>
+                  <span>+2 and +1</span>
+                  <span className="pick-note">Two different abilities from {background.abilities.join(", ")}.</span>
+                </button>
+                <button type="button" className={`pick-card${bumpMode === "even" ? " is-selected" : ""}`} aria-pressed={bumpMode === "even"} onClick={() => setBumpMode("even")}>
+                  <span>+1 to each</span>
+                  <span className="pick-note">{background.abilities.join(", ")}.</span>
+                </button>
+              </div>
+            ) : null}
+            {background && bumpMode === "split" ? (
+              <div className="chip-row">
+                {background.abilities.map((key) => (
+                  <button key={`two-${key}`} type="button" className="pick-chip" aria-pressed={plusTwo === key} onClick={() => setPlusTwo(key)}>
+                    +2 {key}
+                  </button>
+                ))}
+                {background.abilities.map((key) => (
+                  <button key={`one-${key}`} type="button" className="pick-chip" aria-pressed={plusOne === key} onClick={() => setPlusOne(key)}>
+                    +1 {key}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {pool ? (
               <>
                 <p className="step-help">
@@ -733,6 +888,7 @@ export function CharacterCreator({
             <p className="step-help">
               Choose {offer.count}{kit.skills.length === 0 ? " skills. A bard may choose any skill." : ` from the ${chosenClass.name} list.`} {skills.length} of {offer.count} selected.
               {preview?.skills.length ? ` ${preview.skills.map((skill) => skill.name).join(", ")} ${preview.skills.length === 1 ? "is" : "are"} already proficient from ${preview.name} and ${preview.skills.length === 1 ? "is" : "are"} not one of these picks.` : " This species did not grant a skill."}
+              {background?.skills.length ? ` ${background.skills.join(" and ")} ${background.skills.length === 1 ? "is" : "are"} already proficient from ${background.name}.` : ""}
             </p>
             {preview?.skills.length ? (
               <div className="chip-row">
@@ -785,7 +941,7 @@ export function CharacterCreator({
         ) : (
           <>
             <p className="step-help">
-              Common is already on the sheet. The species in this SRD do not grant another language. This checkout has no background list, so a background can be added later as a trait.
+              Common is already on the sheet. The species in this SRD do not grant another language. {background ? `${background.name} does not add a language.` : ""}
               {kit.languages.length ? ` ${chosenClass.name} also grants ${kit.languages.join(" and ")}.` : " Add any other languages this character knows."}
             </p>
             <div className="chip-row">
@@ -858,33 +1014,45 @@ export function CharacterCreator({
         )
       ) : null}
 
-      {current.id === "gear" && kit ? (
+      {current.id === "gear" && kit && background ? (
         <>
           <p className="step-help">
-            Choose one SRD package. A gear package adds those items and its own GP. A GP option sets gold and adds no items. You do not get both.
+            Choose the class package and the {background.name} package. Each is A or B, and you receive both. A gear package adds those items and its own GP. A GP option adds that gold and no items from that package.
             {scoresDone ? "" : " Set ability scores first so a weapon attack uses the right ability."}
           </p>
           <div className="pick-grid">
             {kit.options.map((option) => (
               <PackageCard
-                key={option.id}
+                key={`class-${option.id}`}
                 option={option}
-                selected={gearDone === option.id}
+                kicker={`${chosenClass?.name || "Class"} ${option.id}`}
+                selected={classGear === option.id}
                 disabled={!scoresDone}
                 onChoose={() => {
-                  onPatch((draft) => {
-                    const prof = Number(draft.vitals.prof);
-                    const result = applyStartingPackage(option, draft.abilities, Number.isFinite(prof) ? prof : 2);
-                    draft.gear = result.gear;
-                    draft.attacks = result.attacks;
-                    draft.vitals.gold = result.gold;
-                  });
-                  setGearDone(option.id);
+                  const nextBackground = backgroundGear;
+                  writeGear(option.id, nextBackground);
+                  setClassGear(option.id);
                 }}
               />
             ))}
+            {(["A", "B"] as const).map((packageId) => {
+              const option = backgroundOption(background, packageId);
+              return (
+                <PackageCard
+                  key={`background-${packageId}`}
+                  option={option}
+                  kicker={`${background.name} ${packageId}`}
+                  selected={backgroundGear === packageId}
+                  disabled={!scoresDone}
+                  onChoose={() => {
+                    writeGear(classGear, packageId);
+                    setBackgroundGear(packageId);
+                  }}
+                />
+              );
+            })}
           </div>
-          {gearDone ? <p className="guide-done">Starting equipment saved ({gearDone}). Weapons from that package are attacks, and those weapons and armor are equipped. The other option was not added.</p> : null}
+          {classGear && backgroundGear ? <p className="guide-done">Class package {classGear} and {background.name} package {backgroundGear} are on the sheet. The tool is included.</p> : null}
         </>
       ) : null}
 
@@ -923,20 +1091,21 @@ function attackNames(option: StartingOption): string[] {
 
 function PackageCard({
   option,
+  kicker,
   selected,
   disabled,
   onChoose,
 }: {
   option: StartingOption;
+  kicker: string;
   selected: boolean;
   disabled: boolean;
   onChoose: () => void;
 }) {
   const weapons = attackNames(option);
-  const goldOnly = option.items.length === 0;
   return (
     <button type="button" className={`pick-card${selected ? " is-selected" : ""}`} aria-pressed={selected} disabled={disabled} onClick={onChoose}>
-      <span className="pick-kicker">{goldOnly ? "Gold" : "Package"} {option.id}</span>
+      <span className="pick-kicker">{kicker}</span>
       <span>{option.label}</span>
       <span className="pick-note">
         {weapons.length ? `Attacks: ${weapons.join(", ")}.` : "No weapon attacks."}

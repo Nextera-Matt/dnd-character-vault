@@ -10,15 +10,17 @@ const db = require('./db');
 const defaultTemplate = require('./default-template');
 const { mergeCharacterData, applyCombatEdit, spellFreeUses, parseStoredCharacter, plainText, CONDITIONS_MAX } = require('./character-data');
 const { subscribe, publish, disconnect } = require('./session-live');
-const { registerTableRoutes } = require('./table-routes');
+const { registerTableRoutes, removeCallPeer } = require('./table-routes');
 const { registerNpcRoutes } = require('./npc-routes');
 const { registerEncounterRoutes } = require('./encounter-routes');
 
 const app = express();
-// Behind nginx in production — without this, express-rate-limit (and req.ip
-// generally) sees every request as coming from nginx's own address, making
-// the rate limit effectively global across all users instead of per-client.
-app.set('trust proxy', 1);
+// nginx on this box connects from 127.0.0.1 and sets X-Forwarded-For.
+// Trust only a loopback proxy, so a client that connects straight to this
+// port cannot rotate req.ip (and the auth limiter) with a new X-Forwarded-For.
+// A proxy that is not on loopback is not trusted; the shipped nginx config
+// proxies to 127.0.0.1.
+app.set('trust proxy', 'loopback');
 const PORT = process.env.PORT || 3000;
 const SESSION_SECRET = process.env.SESSION_SECRET;
 const SIGNUP_CODE = process.env.SIGNUP_CODE;
@@ -40,7 +42,8 @@ app.use(cookieSession({
   maxAge: 365 * 24 * 60 * 60 * 1000,
   httpOnly: true,
   sameSite: 'lax',
-  secure: process.env.NODE_ENV === 'production',
+  // Secure follows the request. HTTPS, including X-Forwarded-Proto from the
+  // loopback proxy, gets the flag; http://localhost does not, or login breaks.
 }));
 
 // Rate limiting on auth endpoints specifically — these are the ones worth
@@ -65,12 +68,19 @@ function requireAuth(req, res, next) {
   if (!req.session || !req.session.userId) {
     return res.status(401).json({ error: 'Not signed in.' });
   }
-  const user = db.prepare('SELECT id, display_name, role FROM users WHERE id = ?').get(req.session.userId);
+  const user = db.prepare('SELECT id, display_name, role, session_generation FROM users WHERE id = ?').get(req.session.userId);
   if (!user) {
     req.session = null;
     return res.status(401).json({ error: 'Session no longer valid.' });
   }
-  req.user = user;
+  // Cookies from before this column existed have no generation and match 0.
+  // A password reset bumps the column, so those cookies stop matching.
+  const cookieGeneration = req.session.generation == null ? 0 : Number(req.session.generation);
+  if (cookieGeneration !== Number(user.session_generation)) {
+    req.session = null;
+    return res.status(401).json({ error: 'Session no longer valid.' });
+  }
+  req.user = { id: user.id, display_name: user.display_name, role: user.role };
   next();
 }
 
@@ -120,21 +130,28 @@ function publishCharacter(characterId) {
   `).get(characterId);
   if (!row || !isMember(row.session_id, row.user_id)) return;
   const data = parseStoredCharacter(row.data, row.id);
+  const character = {
+    id: row.id,
+    name: row.name,
+    updatedAt: row.updated_at,
+    ownerId: row.user_id,
+    ownerName: row.ownerName,
+    ...tableVitals(data),
+  };
+  const ownerId = Number(row.user_id);
+  // GMs and other players get the roster fields the table already shows.
+  // Spell slots and limited uses go only to the owner, so their open sheet
+  // can merge a combat edit without telling the rest of the table.
+  publish(row.session_id, { type: 'character', character }, { exceptUserIds: [ownerId] });
   publish(row.session_id, {
     type: 'character',
     character: {
-      id: row.id,
-      name: row.name,
-      updatedAt: row.updated_at,
-      ownerId: row.user_id,
-      ownerName: row.ownerName,
-      ...tableVitals(data),
-      // An open sheet merges these so its next save keeps a GM's combat edit.
+      ...character,
       slots: data ? data.slots : [],
       resourcesUsed: data && data.vitals.resourcesUsed ? data.vitals.resourcesUsed : {},
       spellFreeUsed: spellFreeUses(data),
     },
-  });
+  }, { userIds: [ownerId] });
 }
 
 function publishCharacterRemoved(sessionId, characterId) {
@@ -143,6 +160,45 @@ function publishCharacterRemoved(sessionId, characterId) {
 
 const VERSION_SNAPSHOT_MIN_GAP_MINUTES = 10;
 const VERSION_KEEP_MAX = 20;
+
+// updated_at is the If-Match token. Milliseconds, and never equal to the
+// previous value, so two saves in the same second cannot both match.
+function formatUpdatedAt(ms) {
+  const iso = new Date(ms).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 23)}`;
+}
+
+function nextUpdatedAt(current) {
+  const parsed = typeof current === 'string' ? Date.parse(`${current.replace(' ', 'T')}Z`) : NaN;
+  let ms = Date.now();
+  if (Number.isFinite(parsed) && ms <= parsed) ms = parsed + 1;
+  let stamp = formatUpdatedAt(ms);
+  if (stamp === current) stamp = formatUpdatedAt(ms + 1);
+  return stamp;
+}
+
+// setClause is a fixed column list from the caller, never request text.
+// When ifMatch is set, the write lands only if that token is still current.
+function commitCharacterUpdate(id, ifMatch, setClause, params) {
+  const run = db.transaction(() => {
+    const row = db.prepare('SELECT data, updated_at FROM characters WHERE id = ?').get(id);
+    if (!row) return { missing: true };
+    if (ifMatch && ifMatch !== row.updated_at) return { conflict: true, updatedAt: row.updated_at };
+    const updatedAt = nextUpdatedAt(row.updated_at);
+    const info = ifMatch
+      ? db.prepare(`UPDATE characters SET ${setClause}, updated_at = ? WHERE id = ? AND updated_at = ?`)
+        .run(...params, updatedAt, id, row.updated_at)
+      : db.prepare(`UPDATE characters SET ${setClause}, updated_at = ? WHERE id = ?`)
+        .run(...params, updatedAt, id);
+    if (info.changes === 0) {
+      const current = db.prepare('SELECT updated_at FROM characters WHERE id = ?').get(id);
+      if (!current) return { missing: true };
+      return { conflict: true, updatedAt: current.updated_at };
+    }
+    return { updatedAt, previousData: row.data };
+  });
+  return run();
+}
 
 function maybeSnapshot(characterId, previousData) {
   const lastVersion = db.prepare(
@@ -222,7 +278,9 @@ app.post('/api/signup', authLimiter, (req, res) => {
     db.prepare("UPDATE users SET role = 'site_admin' WHERE id = 1").run();
   }
 
+  const created = db.prepare('SELECT session_generation FROM users WHERE id = ?').get(info.lastInsertRowid);
   req.session.userId = info.lastInsertRowid;
+  req.session.generation = created.session_generation;
   res.json({ user: { id: info.lastInsertRowid, displayName: name } });
 });
 
@@ -234,6 +292,7 @@ app.post('/api/login', authLimiter, (req, res) => {
     return res.status(401).json({ error: 'That name and password combination wasn\'t recognized.' });
   }
   req.session.userId = user.id;
+  req.session.generation = user.session_generation;
   res.json({ user: { id: user.id, displayName: user.display_name } });
 });
 
@@ -306,6 +365,11 @@ app.delete('/api/admin/users/:id', requireAuth, requireSiteAdmin, (req, res) => 
     const adminCount = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'site_admin'").get().n;
     if (adminCount <= 1) return res.status(400).json({ error: "Can't delete the last site admin — promote someone else first." });
   }
+  const memberships = db.prepare('SELECT session_id FROM session_members WHERE user_id = ?').all(targetId);
+  memberships.forEach((membership) => {
+    disconnect(membership.session_id, targetId);
+    removeCallPeer(membership.session_id, targetId, publish);
+  });
   const info = db.prepare('DELETE FROM users WHERE id = ?').run(targetId);
   if (info.changes === 0) return res.status(404).json({ error: 'User not found.' });
   res.json({ ok: true });
@@ -317,7 +381,7 @@ app.post('/api/admin/users/:id/reset-password', requireAuth, requireSiteAdmin, (
   const user = db.prepare('SELECT id FROM users WHERE id = ?').get(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found.' });
   const hash = bcrypt.hashSync(newPassword, 10);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);
+  db.prepare('UPDATE users SET password_hash = ?, session_generation = session_generation + 1 WHERE id = ?').run(hash, user.id);
   res.json({ ok: true });
 });
 
@@ -432,6 +496,7 @@ app.delete('/api/sessions/:id/members/:userId', requireAuth, (req, res) => {
     db.prepare('DELETE FROM session_members WHERE session_id = ? AND user_id = ?').run(s.id, targetId);
   })();
   disconnect(s.id, targetId);
+  removeCallPeer(s.id, targetId, publish);
   removedCharacters.forEach((c) => publishCharacterRemoved(s.id, c.id));
   publishMembersChanged(s.id);
   res.json({ ok: true });
@@ -479,6 +544,7 @@ app.post('/api/sessions/:id/leave', requireAuth, (req, res) => {
   const hidden = db.prepare('SELECT id FROM characters WHERE session_id = ? AND user_id = ?').all(s.id, req.user.id);
   db.prepare('DELETE FROM session_members WHERE session_id = ? AND user_id = ?').run(s.id, req.user.id);
   disconnect(s.id, req.user.id);
+  removeCallPeer(s.id, req.user.id, publish);
   hidden.forEach((c) => publishCharacterRemoved(s.id, c.id));
   publishMembersChanged(s.id);
   res.json({ ok: true });
@@ -543,8 +609,9 @@ app.post('/api/characters', requireAuth, (req, res) => {
   }
 
   const data = defaultTemplate();
-  const info = db.prepare('INSERT INTO characters (user_id, session_id, name, data) VALUES (?, ?, ?, ?)')
-    .run(req.user.id, sessionId, data.charName, JSON.stringify(data));
+  const updatedAt = nextUpdatedAt(null);
+  const info = db.prepare('INSERT INTO characters (user_id, session_id, name, data, updated_at) VALUES (?, ?, ?, ?, ?)')
+    .run(req.user.id, sessionId, data.charName, JSON.stringify(data), updatedAt);
   publishCharacter(info.lastInsertRowid);
   res.json({ id: info.lastInsertRowid, data });
 });
@@ -571,8 +638,8 @@ app.put('/api/characters/:id', requireAuth, (req, res) => {
   const row = db.prepare('SELECT id, data, updated_at FROM characters WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
   if (!row) return res.status(404).json({ error: 'Character not found, or not yours to edit.' });
 
-  // Optional If-Match (the updated_at from GET). Old clients that omit it still
-  // save; two Next tabs that both send it get a 409 instead of silent clobber.
+  // Optional If-Match (the updatedAt from GET). Old clients that omit it still
+  // save. Two requests that send the same token must not both commit.
   const ifMatch = req.get('If-Match');
   if (ifMatch && ifMatch !== row.updated_at) {
     return res.status(409).json({
@@ -586,14 +653,18 @@ app.put('/api/characters/:id', requireAuth, (req, res) => {
   if (!merged.ok) return res.status(400).json({ error: merged.error });
   const data = merged.data;
 
-  maybeSnapshot(req.params.id, row.data);
-
   const name = (data.charName || 'Unnamed').slice(0, 80);
-  db.prepare("UPDATE characters SET data = ?, name = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(JSON.stringify(data), name, req.params.id);
-  const updated = db.prepare('SELECT updated_at FROM characters WHERE id = ?').get(req.params.id);
+  const saved = commitCharacterUpdate(req.params.id, ifMatch, 'data = ?, name = ?', [JSON.stringify(data), name]);
+  if (!saved || saved.missing) return res.status(404).json({ error: 'Character not found, or not yours to edit.' });
+  if (saved.conflict) {
+    return res.status(409).json({
+      error: 'Character was saved elsewhere. Reload to continue.',
+      updatedAt: saved.updatedAt,
+    });
+  }
+  maybeSnapshot(req.params.id, saved.previousData);
   publishCharacter(req.params.id);
-  res.json({ ok: true, updatedAt: updated.updated_at });
+  res.json({ ok: true, updatedAt: saved.updatedAt });
 });
 
 app.get('/api/characters/:id/versions', requireAuth, (req, res) => {
@@ -606,7 +677,7 @@ app.get('/api/characters/:id/versions', requireAuth, (req, res) => {
 });
 
 app.post('/api/characters/:id/versions/:versionId/restore', requireAuth, (req, res) => {
-  const charRow = db.prepare('SELECT id, data FROM characters WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  const charRow = db.prepare('SELECT id, data, updated_at FROM characters WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
   if (!charRow) return res.status(404).json({ error: 'Character not found, or not yours.' });
   const version = db.prepare(
     'SELECT data FROM character_versions WHERE id = ? AND character_id = ?'
@@ -623,8 +694,8 @@ app.post('/api/characters/:id/versions/:versionId/restore', requireAuth, (req, r
   if (!merged.ok) return res.status(400).json({ error: merged.error });
   const restoredData = merged.data;
   const name = (restoredData.charName || 'Unnamed').slice(0, 80);
-  db.prepare("UPDATE characters SET data = ?, name = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(JSON.stringify(restoredData), name, req.params.id);
+  const saved = commitCharacterUpdate(req.params.id, null, 'data = ?, name = ?', [JSON.stringify(restoredData), name]);
+  if (!saved || saved.missing) return res.status(404).json({ error: 'Character not found, or not yours.' });
   publishCharacter(req.params.id);
   res.json({ ok: true, data: restoredData });
 });
@@ -649,8 +720,8 @@ app.put('/api/characters/:id/move', requireAuth, (req, res) => {
     return res.status(429).json({ error: `You've reached the limit of ${MAX_CHARACTERS_PER_SESSION} characters for that session.` });
   }
 
-  db.prepare("UPDATE characters SET session_id = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(targetSessionId, req.params.id);
+  const saved = commitCharacterUpdate(req.params.id, null, 'session_id = ?', [targetSessionId]);
+  if (!saved || saved.missing) return res.status(404).json({ error: 'Character not found, or not yours to move.' });
   publishCharacterRemoved(row.session_id, row.id);
   publishCharacter(row.id);
   res.json({ ok: true });
@@ -658,10 +729,11 @@ app.put('/api/characters/:id/move', requireAuth, (req, res) => {
 
 app.delete('/api/characters/:id', requireAuth, (req, res) => {
   const row = db.prepare('SELECT * FROM characters WHERE id = ?').get(req.params.id);
-  if (!row) return res.status(404).json({ error: 'Character not found.' });
-  const owner = row.user_id === req.user.id;
-  const admin = isSessionAdmin(row.session_id, req.user.id);
-  if (!owner && !admin) return res.status(403).json({ error: 'Not yours to delete.' });
+  const owner = !!row && row.user_id === req.user.id;
+  const admin = !!row && isSessionAdmin(row.session_id, req.user.id);
+  // Same body as a missing id, so a signed-in user cannot probe which ids exist.
+  // The owner and a GM of that session still get the real result.
+  if (!row || (!owner && !admin)) return res.status(404).json({ error: 'Character not found.' });
   db.prepare('DELETE FROM characters WHERE id = ?').run(req.params.id);
   publishCharacterRemoved(row.session_id, row.id);
   res.json({ ok: true });
@@ -715,15 +787,20 @@ app.patch('/api/characters/:id/vitals', requireAuth, (req, res) => {
   const merged = mergeCharacterData(existing, existing);
   if (!merged.ok) return res.status(400).json({ error: merged.error });
 
-  maybeSnapshot(row.id, row.data);
   const name = (merged.data.charName || 'Unnamed').slice(0, 80);
-  db.prepare("UPDATE characters SET data = ?, name = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(JSON.stringify(merged.data), name, row.id);
-  const updated = db.prepare('SELECT updated_at FROM characters WHERE id = ?').get(row.id);
+  const saved = commitCharacterUpdate(row.id, ifMatch, 'data = ?, name = ?', [JSON.stringify(merged.data), name]);
+  if (!saved || saved.missing) return res.status(404).json({ error: 'Character not found, or not yours to edit.' });
+  if (saved.conflict) {
+    return res.status(409).json({
+      error: 'Character was saved elsewhere. Reload to continue.',
+      updatedAt: saved.updatedAt,
+    });
+  }
+  maybeSnapshot(row.id, saved.previousData);
   publishCharacter(row.id);
   res.json({
     ok: true,
-    updatedAt: updated.updated_at,
+    updatedAt: saved.updatedAt,
     ...tableVitals(merged.data),
   });
 });
@@ -773,17 +850,19 @@ app.patch('/api/sessions/:id/characters/:characterId/combat', requireAuth, (req,
   const merged = mergeCharacterData(edit.data, existing);
   if (!merged.ok) return res.status(400).json({ error: merged.error });
 
-  maybeSnapshot(row.id, row.data);
-  db.prepare("UPDATE characters SET data = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(JSON.stringify(merged.data), row.id);
-  const updated = db.prepare('SELECT updated_at FROM characters WHERE id = ?').get(row.id);
+  const saved = commitCharacterUpdate(row.id, ifMatch, 'data = ?', [JSON.stringify(merged.data)]);
+  if (!saved || saved.missing) return res.status(404).json({ error: 'Character not found.' });
+  if (saved.conflict) {
+    return res.status(409).json({ error: 'Character was saved elsewhere. Reload to continue.', updatedAt: saved.updatedAt });
+  }
+  maybeSnapshot(row.id, saved.previousData);
   publishCharacter(row.id);
   const vitals = tableVitals(merged.data);
   if (!owner) {
     const hp = `${vitals.hpCur}/${vitals.hpMax}${vitals.tempHp ? ` +${vitals.tempHp} temp` : ''}`;
     postSessionMessage(sessionId, req.user.id, plainText(`GM: ${merged.data.charName} ${edit.changes.join(', ')}. HP ${hp}`, 500));
   }
-  res.json({ ok: true, updatedAt: updated.updated_at, ...vitals, slots: merged.data.slots, resourcesUsed: merged.data.vitals.resourcesUsed || {}, spellFreeUsed: spellFreeUses(merged.data) });
+  res.json({ ok: true, updatedAt: saved.updatedAt, ...vitals, slots: merged.data.slots, resourcesUsed: merged.data.vitals.resourcesUsed || {}, spellFreeUsed: spellFreeUses(merged.data) });
 });
 
 const ROLL_SELECT = `

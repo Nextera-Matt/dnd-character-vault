@@ -5,7 +5,14 @@ const Busboy = require('busboy');
 const sanitizeHtml = require('sanitize-html');
 const db = require('./db');
 const { hpState } = require('./npc-data');
-const { plainText, CONDITIONS_MAX } = require('./character-data');
+const {
+  plainText,
+  CONDITIONS_MAX,
+  applyCombatEdit,
+  mergeCharacterData,
+  parseStoredCharacter,
+  spellFreeUses,
+} = require('./character-data');
 
 const UPLOAD_DIR = path.join(__dirname, 'data', 'uploads');
 // Battle maps are often tens of megabytes. nginx client_max_body_size must
@@ -18,6 +25,12 @@ const SIGNAL_LIMIT = 60;
 const SIGNAL_WINDOW_MS = 1000;
 const COORD_MIN = -1e6;
 const COORD_MAX = 1e6;
+// World size of a scene with no map yet. Matches the table canvas.
+const EMPTY_MAP_WIDTH = 2400;
+const EMPTY_MAP_HEIGHT = 1600;
+const GRID_SQUARE_DEFAULT = 70;
+// Preset a GM writes for "Normal" vision. Players cannot pick a larger hole in the dark.
+const PLAYER_SIGHT = { vision: 'normal', visionRadius: 12, lightBright: 0, lightDim: 0 };
 const SAFE_FILENAME = /^[a-f0-9]{32}\.(jpg|png|webp)$/;
 const HEX_COLOR = /^#[0-9a-f]{6}$/;
 const IMAGE_MIME = {
@@ -94,6 +107,11 @@ function sceneForActor(sceneId, sessionId, isAdmin) {
   if (!scene) return null;
   if (!isAdmin && scene.active !== 1) return null;
   return scene;
+}
+
+function sceneIsActive(sceneId) {
+  const scene = db.prepare('SELECT active FROM scenes WHERE id = ?').get(sceneId);
+  return !!(scene && scene.active === 1);
 }
 
 function parseColor(value, fallback) {
@@ -231,11 +249,184 @@ function handoutJson(row, viewerIds) {
   return handout;
 }
 
-function loadTokens(sceneId, isAdmin) {
+function imageSizeFromHeader(buf) {
+  if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 9 < buf.length) {
+      if (buf[offset] !== 0xff) {
+        offset += 1;
+        continue;
+      }
+      const marker = buf[offset + 1];
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        return { width: buf.readUInt16BE(offset + 7), height: buf.readUInt16BE(offset + 5) };
+      }
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) {
+        offset += 2;
+        continue;
+      }
+      const length = buf.readUInt16BE(offset + 2);
+      if (length < 2) break;
+      offset += 2 + length;
+    }
+    return null;
+  }
+  if (buf.length >= 30 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    const chunk = buf.toString('ascii', 12, 16);
+    if (chunk === 'VP8X') {
+      return {
+        width: 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16)),
+        height: 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16)),
+      };
+    }
+    if (chunk === 'VP8 ') {
+      return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+    }
+    if (chunk === 'VP8L') {
+      const packed = buf.readUInt32LE(21);
+      return { width: (packed & 0x3fff) + 1, height: ((packed >> 14) & 0x3fff) + 1 };
+    }
+  }
+  return null;
+}
+
+function readImageSize(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(1024 * 1024);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    return imageSizeFromHeader(buf.subarray(0, n));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('Could not read map size', { message });
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('Could not close map file', { message });
+      }
+    }
+  }
+}
+
+function sceneCell(scene) {
+  const columns = scene.grid_size > 0 ? scene.grid_size : GRID_SQUARE_DEFAULT;
+  let width = EMPTY_MAP_WIDTH;
+  if (scene.map_path) {
+    const full = path.resolve(UPLOAD_DIR, scene.map_path);
+    const relative = path.relative(UPLOAD_DIR, full);
+    if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
+      const size = readImageSize(full);
+      if (size && size.width > 0) width = size.width;
+    }
+  }
+  const mapWidth = width > 0 ? width : EMPTY_MAP_WIDTH;
+  return mapWidth / columns;
+}
+
+// Ray against a closed wall or a shut door. Matches web/lib/vision.ts.
+function wallHit(ox, oy, dx, dy, wall) {
+  if (wall.door && wall.open) return null;
+  const sx = wall.x2 - wall.x1;
+  const sy = wall.y2 - wall.y1;
+  const den = dx * sy - dy * sx;
+  if (Math.abs(den) < 1e-8) return null;
+  const t = ((wall.x1 - ox) * sy - (wall.y1 - oy) * sx) / den;
+  const u = ((wall.x1 - ox) * dy - (wall.y1 - oy) * dx) / den;
+  if (t > 0.5 && u >= 0 && u <= 1) return t;
+  return null;
+}
+
+function visibilityPolygon(originX, originY, radius, walls) {
+  const steps = 96;
+  const points = [];
+  for (let i = 0; i < steps; i += 1) {
+    const angle = (i / steps) * Math.PI * 2;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    let dist = radius;
+    for (const wall of walls) {
+      const hit = wallHit(originX, originY, dx, dy, wall);
+      if (hit != null && hit < dist) dist = hit;
+    }
+    points.push([originX + dx * dist, originY + dy * dist]);
+  }
+  return points;
+}
+
+function pointInPolygon(x, y, polygon) {
+  if (!Array.isArray(polygon) || polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const xi = polygon[i][0];
+    const yi = polygon[i][1];
+    const xj = polygon[j][0];
+    const yj = polygon[j][1];
+    if ((yi > y) === (yj > y)) continue;
+    const xCross = ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+    if (x < xCross) inside = !inside;
+  }
+  return inside;
+}
+
+function sightSquares(row) {
+  if (row.vision === 'none') {
+    const bright = Number(row.light_bright) || 0;
+    const dim = Number(row.light_dim) || 0;
+    return bright || dim;
+  }
+  return Number(row.vision_radius) || 0;
+}
+
+// Player-layer token ids this user can see. Daylight shows all of them.
+// Darkness shows their own token, fog reveals, and the sight polygon the canvas already draws.
+function visibleTokenIdSet(sceneId, userId) {
+  const scene = db.prepare('SELECT * FROM scenes WHERE id = ?').get(sceneId);
+  const rows = db.prepare(
+    "SELECT * FROM tokens WHERE scene_id = ? AND layer = 'player' ORDER BY id ASC"
+  ).all(sceneId);
+  if (!scene) return new Set();
+  if (scene.lighting !== 'dark') return new Set(rows.map((row) => row.id));
+  const viewer = Number(userId);
+  const cell = sceneCell(scene);
+  const walls = loadWalls(sceneId);
+  const fog = loadFog(sceneId);
+  const regions = [];
+  for (const reveal of fog) {
+    if (Array.isArray(reveal.polygon) && reveal.polygon.length >= 3) regions.push(reveal.polygon);
+  }
+  for (const source of rows) {
+    if (Number(source.owner_user_id) !== viewer) continue;
+    const squares = sightSquares(source);
+    if (!(squares > 0)) continue;
+    regions.push(visibilityPolygon(source.x, source.y, squares * cell, walls));
+  }
+  const visible = new Set();
+  for (const row of rows) {
+    if (Number(row.owner_user_id) === viewer) {
+      visible.add(row.id);
+      continue;
+    }
+    if (regions.some((region) => pointInPolygon(row.x, row.y, region))) visible.add(row.id);
+  }
+  return visible;
+}
+
+function loadTokens(sceneId, isAdmin, userId) {
   const sql = isAdmin
     ? 'SELECT * FROM tokens WHERE scene_id = ? ORDER BY id ASC'
     : "SELECT * FROM tokens WHERE scene_id = ? AND layer = 'player' ORDER BY id ASC";
-  return db.prepare(sql).all(sceneId).map((row) => tokenJson(row, isAdmin));
+  const rows = db.prepare(sql).all(sceneId);
+  if (isAdmin) return rows.map((row) => tokenJson(row, true));
+  const visible = visibleTokenIdSet(sceneId, userId);
+  return rows.filter((row) => visible.has(row.id)).map((row) => tokenJson(row, false));
 }
 
 function loadWalls(sceneId) {
@@ -512,6 +703,18 @@ function getRoom(sessionId) {
   return callRooms.get(roomKey(sessionId)) || null;
 }
 
+// Drops one peer and tells everyone still listening. publish is optional so a
+// caller that only has the room map can still forget the peer.
+function removeCallPeer(sessionId, userId, publish) {
+  const room = getRoom(sessionId);
+  if (!room) return false;
+  const id = Number(userId);
+  if (!room.delete(id)) return false;
+  if (room.size === 0) callRooms.delete(roomKey(sessionId));
+  if (typeof publish === 'function') publish(sessionId, { type: 'call-leave', userId: id });
+  return true;
+}
+
 function roomFor(sessionId) {
   const key = roomKey(sessionId);
   let room = callRooms.get(key);
@@ -665,8 +868,133 @@ function registerTableRoutes(app, deps) {
       publishToPlayers(sessionId, { type: 'token-removed', tokenId: row.id });
       return;
     }
-    const scene = db.prepare('SELECT active FROM scenes WHERE id = ?').get(row.scene_id);
-    if (scene && scene.active === 1) publishToPlayers(sessionId, { type: 'token', token: tokenJson(row, false) });
+    const scene = db.prepare('SELECT active, lighting FROM scenes WHERE id = ?').get(row.scene_id);
+    if (!scene || scene.active !== 1) return;
+    // Daylight shows every player token, so one event is enough.
+    if (scene.lighting !== 'dark') {
+      publishToPlayers(sessionId, { type: 'token', token: tokenJson(row, false) });
+      return;
+    }
+    const rows = db.prepare(
+      "SELECT * FROM tokens WHERE scene_id = ? AND layer = 'player' ORDER BY id ASC"
+    ).all(row.scene_id);
+    const players = db.prepare(
+      "SELECT user_id FROM session_members WHERE session_id = ? AND role != 'gm'"
+    ).all(sessionId);
+    for (const player of players) {
+      const visible = visibleTokenIdSet(row.scene_id, player.user_id);
+      const deliver = (tokenRow) => {
+        if (visible.has(tokenRow.id)) {
+          publish(sessionId, { type: 'token', token: tokenJson(tokenRow, false) }, { userIds: [player.user_id] });
+        } else {
+          publish(sessionId, { type: 'token-removed', tokenId: tokenRow.id }, { userIds: [player.user_id] });
+        }
+      };
+      deliver(row);
+      // This player's own token is a light source. Moving it reveals and hides others.
+      if (Number(row.owner_user_id) === Number(player.user_id)) {
+        for (const other of rows) {
+          if (other.id !== row.id) deliver(other);
+        }
+      }
+    }
+    if (db.prepare('SELECT 1 FROM encounters WHERE session_id = ?').get(sessionId)) {
+      publishEncounter(sessionId);
+    }
+  }
+
+  // Each player gets only the tokens their sight covers. Anyone who walked
+  // out of that sight is removed, so a darkness overlay is not the only hiding.
+  function syncPlayerVision(sessionId, sceneId) {
+    const scene = db.prepare('SELECT active FROM scenes WHERE id = ?').get(sceneId);
+    if (!scene || scene.active !== 1) return;
+    const rows = db.prepare(
+      "SELECT * FROM tokens WHERE scene_id = ? AND layer = 'player' ORDER BY id ASC"
+    ).all(sceneId);
+    const players = db.prepare(
+      "SELECT user_id FROM session_members WHERE session_id = ? AND role != 'gm'"
+    ).all(sessionId);
+    for (const player of players) {
+      const visible = visibleTokenIdSet(sceneId, player.user_id);
+      for (const row of rows) {
+        if (visible.has(row.id)) {
+          publish(sessionId, { type: 'token', token: tokenJson(row, false) }, { userIds: [player.user_id] });
+        } else {
+          publish(sessionId, { type: 'token-removed', tokenId: row.id }, { userIds: [player.user_id] });
+        }
+      }
+    }
+    if (db.prepare('SELECT 1 FROM encounters WHERE session_id = ?').get(sessionId)) {
+      publishEncounter(sessionId);
+    }
+  }
+
+  function publishCombatCharacter(sessionId, characterId, data, updatedAt, ownerId) {
+    const owner = db.prepare('SELECT display_name FROM users WHERE id = ?').get(ownerId);
+    const vitals = data && data.vitals ? data.vitals : {};
+    publish(sessionId, {
+      type: 'character',
+      character: {
+        id: characterId,
+        name: data.charName,
+        updatedAt,
+        ownerId,
+        ownerName: owner ? owner.display_name : '',
+        ac: Number.isFinite(Number(vitals.ac)) ? Number(vitals.ac) : 10,
+        hpCur: Number.isFinite(Number(vitals.hpCur)) ? Number(vitals.hpCur) : 0,
+        hpMax: Number.isFinite(Number(vitals.hpMax)) ? Number(vitals.hpMax) : 0,
+        tempHp: Number.isFinite(Number(vitals.tempHp)) ? Math.max(0, Number(vitals.tempHp)) : 0,
+        conditions: typeof vitals.conditions === 'string' ? vitals.conditions : '',
+        slots: data.slots,
+        resourcesUsed: vitals.resourcesUsed || {},
+        spellFreeUsed: spellFreeUses(data),
+      },
+    });
+  }
+
+  function noteGmCombat(sessionId, userId, data, changes) {
+    const vitals = data && data.vitals ? data.vitals : {};
+    const temp = Number(vitals.tempHp) > 0 ? ` +${vitals.tempHp} temp` : '';
+    const text = plainText(`GM: ${data.charName} ${changes.join(', ')}. HP ${vitals.hpCur}/${vitals.hpMax}${temp}`, 500);
+    if (!text) return;
+    const info = db.prepare(
+      'INSERT INTO session_messages (session_id, user_id, body) VALUES (?, ?, ?)'
+    ).run(sessionId, userId, text);
+    db.prepare(`
+      DELETE FROM session_messages
+      WHERE session_id = ? AND id NOT IN (
+        SELECT id FROM session_messages WHERE session_id = ? ORDER BY id DESC LIMIT 400
+      )
+    `).run(sessionId, sessionId);
+    const message = db.prepare(`
+      SELECT m.id, m.user_id AS userId, u.display_name AS displayName, m.body, m.created_at AS createdAt
+      FROM session_messages m JOIN users u ON u.id = m.user_id
+      WHERE m.id = ?
+    `).get(insertedId(info));
+    if (message) publish(sessionId, { type: 'chat', message });
+  }
+
+  function pruneCallRoom(sessionId) {
+    const room = getRoom(sessionId);
+    if (!room) return;
+    for (const userId of [...room.keys()]) {
+      if (!isMember(sessionId, userId)) removeCallPeer(sessionId, userId, publish);
+    }
+  }
+
+  function rejectUnlessMember(sessionId, userId, res) {
+    const session = db.prepare('SELECT id FROM sessions WHERE id = ?').get(sessionId);
+    if (!session) {
+      res.status(404).json({ error: 'Session not found.' });
+      return null;
+    }
+    if (!isMember(session.id, userId)) {
+      removeCallPeer(session.id, userId, publish);
+      res.status(404).json({ error: 'Session not found.' });
+      return null;
+    }
+    pruneCallRoom(session.id);
+    return session;
   }
 
   function publishScene(sessionId, scene, wasActive) {
@@ -683,7 +1011,7 @@ function registerTableRoutes(app, deps) {
       return res.status(404).json({ error: 'Not found.' });
     }
     const maps = db.prepare(
-      'SELECT session_id AS sessionId, map_mime AS mime FROM scenes WHERE map_path = ?'
+      'SELECT session_id AS sessionId, map_mime AS mime, active FROM scenes WHERE map_path = ?'
     ).all(filename);
     const tokens = db.prepare(`
       SELECT t.layer AS layer, sc.session_id AS sessionId
@@ -695,6 +1023,7 @@ function registerTableRoutes(app, deps) {
     let storedMime = null;
     for (const map of maps) {
       if (!isMember(map.sessionId, req.user.id)) continue;
+      if (map.active !== 1 && !isSessionAdmin(map.sessionId, req.user.id)) continue;
       allowed = true;
       storedMime = map.mime;
     }
@@ -732,7 +1061,7 @@ function registerTableRoutes(app, deps) {
       : active;
     const contents = viewed
       ? {
-          tokens: loadTokens(viewed.id, isAdmin),
+          tokens: loadTokens(viewed.id, isAdmin, req.user.id),
           walls: loadWalls(viewed.id),
           drawings: loadDrawings(viewed.id, isAdmin),
           fogReveals: loadFog(viewed.id),
@@ -822,6 +1151,7 @@ function registerTableRoutes(app, deps) {
     const scene = sceneJson(db.prepare('SELECT * FROM scenes WHERE id = ?').get(existing.id));
     publishScene(session.id, scene, existing.active === 1);
     if (scene.active !== (existing.active === 1) || activate) publishEncounter(session.id);
+    if (hasOwn(body, 'lighting') || hasOwn(body, 'active')) syncPlayerVision(session.id, existing.id);
     res.json({ scene });
   });
 
@@ -912,15 +1242,21 @@ function registerTableRoutes(app, deps) {
     if (!color) return res.status(400).json({ error: 'color must be a #rrggbb hex color.' });
     const layerResult = resolveLayer(hasOwn(body, 'layer') ? body.layer : undefined, isAdmin);
     if (layerResult.error) return res.status(400).json({ error: layerResult.error });
-    const vision = hasOwn(body, 'vision') ? body.vision : 'none';
-    if (vision !== 'none' && vision !== 'normal' && vision !== 'darkvision') {
-      return res.status(400).json({ error: 'vision must be none, normal, or darkvision.' });
-    }
-    const visionRadius = hasOwn(body, 'visionRadius') ? boundedReal(body.visionRadius, 0, 1000) : 0;
-    const lightBright = hasOwn(body, 'lightBright') ? boundedReal(body.lightBright, 0, 1000) : 0;
-    const lightDim = hasOwn(body, 'lightDim') ? boundedReal(body.lightDim, 0, 1000) : 0;
-    if (visionRadius === null || lightBright === null || lightDim === null) {
-      return res.status(400).json({ error: 'Vision and light radii must be numbers from 0 to 1000.' });
+    let vision = PLAYER_SIGHT.vision;
+    let visionRadius = PLAYER_SIGHT.visionRadius;
+    let lightBright = PLAYER_SIGHT.lightBright;
+    let lightDim = PLAYER_SIGHT.lightDim;
+    if (isAdmin) {
+      vision = hasOwn(body, 'vision') ? body.vision : 'none';
+      if (vision !== 'none' && vision !== 'normal' && vision !== 'darkvision') {
+        return res.status(400).json({ error: 'vision must be none, normal, or darkvision.' });
+      }
+      visionRadius = hasOwn(body, 'visionRadius') ? boundedReal(body.visionRadius, 0, 1000) : 0;
+      lightBright = hasOwn(body, 'lightBright') ? boundedReal(body.lightBright, 0, 1000) : 0;
+      lightDim = hasOwn(body, 'lightDim') ? boundedReal(body.lightDim, 0, 1000) : 0;
+      if (visionRadius === null || lightBright === null || lightDim === null) {
+        return res.status(400).json({ error: 'Vision and light radii must be numbers from 0 to 1000.' });
+      }
     }
     let npc = null;
     if (hasOwn(body, 'npcId') && body.npcId !== null) {
@@ -965,6 +1301,9 @@ function registerTableRoutes(app, deps) {
     }
     const owner = existing.owner_user_id === req.user.id;
     if (!isAdmin && !owner) return res.status(403).json({ error: 'Not yours to edit.' });
+    if (!isAdmin && !sceneIsActive(existing.scene_id)) {
+      return res.status(403).json({ error: 'You can only move tokens on the active scene.' });
+    }
     const body = req.body || {};
     const ownerFields = new Set(['x', 'y', 'size']);
     if (!isAdmin) {
@@ -1072,8 +1411,9 @@ function registerTableRoutes(app, deps) {
     res.json({ token: tokenJson(row, isAdmin) });
   });
 
-  // Subtracts a damage roll from an NPC token. The player who rolled can do it,
-  // and so can a GM. A character's HP stays on their sheet, which only a GM applies.
+  // Subtracts a damage roll once. NPC HP is re-read inside the same transaction
+  // as the applied flag. A character's HP is on their sheet; only a GM applies it,
+  // and a second apply does not subtract again.
   app.post('/api/sessions/:id/rolls/:rollId/apply', requireAuth, (req, res) => {
     const session = memberSession(req, res, isMember);
     if (!session) return;
@@ -1088,36 +1428,113 @@ function registerTableRoutes(app, deps) {
     }
     const existing = tokenInSession(roll.target_token_id, session.id);
     if (!existing || (!isAdmin && existing.layer === 'gm')) return res.status(404).json({ error: 'Token not found.' });
+
+    const appliedEvent = () => {
+      const event = { type: 'roll-applied', rollId: roll.id };
+      if (roll.hidden === 1) publishToGms(session.id, event);
+      else publish(session.id, event);
+    };
+
     if (existing.character_id != null) {
-      return res.status(400).json({ error: 'That target is a character. A GM applies that damage to their sheet.' });
+      if (!isAdmin) {
+        return res.status(400).json({ error: 'That target is a character. A GM applies that damage to their sheet.' });
+      }
+      let saved = null;
+      try {
+        saved = db.transaction(() => {
+          const marked = db.prepare('UPDATE session_rolls SET applied = 1 WHERE id = ? AND applied = 0').run(roll.id);
+          if (marked.changes !== 1) return null;
+          const character = db.prepare('SELECT id, data, user_id FROM characters WHERE id = ? AND session_id = ?')
+            .get(existing.character_id, session.id);
+          if (!character) {
+            const missing = new Error('Character not found.');
+            missing.expose = false;
+            throw missing;
+          }
+          const stored = parseStoredCharacter(character.data, character.id);
+          if (!stored) {
+            const broken = new Error('Character data could not be read.');
+            broken.expose = false;
+            throw broken;
+          }
+          const edit = applyCombatEdit(stored, { hpChange: -roll.total });
+          if (!edit.ok) {
+            const invalid = new Error(edit.error);
+            invalid.expose = true;
+            throw invalid;
+          }
+          const merged = mergeCharacterData(edit.data, stored);
+          if (!merged.ok) {
+            const invalid = new Error(merged.error);
+            invalid.expose = true;
+            throw invalid;
+          }
+          db.prepare("UPDATE characters SET data = ?, updated_at = datetime('now') WHERE id = ?")
+            .run(JSON.stringify(merged.data), character.id);
+          return { data: merged.data, changes: edit.changes, ownerId: character.user_id, characterId: character.id };
+        })();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('Could not apply damage', { rollId: roll.id, tokenId: existing.id, message });
+        if (err && err.expose) return res.status(400).json({ error: message });
+        return res.status(500).json({ error: 'Could not apply that damage.' });
+      }
+      if (!saved) return res.status(409).json({ error: 'That damage was already applied.' });
+      const updated = db.prepare('SELECT updated_at FROM characters WHERE id = ?').get(saved.characterId);
+      publishCombatCharacter(session.id, saved.characterId, saved.data, updated.updated_at, saved.ownerId);
+      if (saved.ownerId !== req.user.id) noteGmCombat(session.id, req.user.id, saved.data, saved.changes);
+      appliedEvent();
+      const vitals = saved.data.vitals || {};
+      res.json({
+        token: tokenJson(existing, true),
+        character: {
+          id: saved.characterId,
+          updatedAt: updated.updated_at,
+          ac: Number.isFinite(Number(vitals.ac)) ? Number(vitals.ac) : 10,
+          hpCur: Number.isFinite(Number(vitals.hpCur)) ? Number(vitals.hpCur) : 0,
+          hpMax: Number.isFinite(Number(vitals.hpMax)) ? Number(vitals.hpMax) : 0,
+          tempHp: Number.isFinite(Number(vitals.tempHp)) ? Math.max(0, Number(vitals.tempHp)) : 0,
+          conditions: typeof vitals.conditions === 'string' ? vitals.conditions : '',
+          slots: saved.data.slots,
+          resourcesUsed: vitals.resourcesUsed || {},
+          spellFreeUsed: spellFreeUses(saved.data),
+        },
+      });
+      return;
     }
-    const health = tokenHealthUpdate(existing, { hpChange: -roll.total }, session.id);
-    if (health.error) return res.status(400).json({ error: health.error });
-    if (health.sets.length === 0) return res.status(400).json({ error: 'Nothing to update.' });
 
     let committed = false;
     try {
       committed = db.transaction(() => {
         const marked = db.prepare('UPDATE session_rolls SET applied = 1 WHERE id = ? AND applied = 0').run(roll.id);
         if (marked.changes !== 1) return false;
-        db.prepare(`UPDATE tokens SET ${health.sets.join(', ')} WHERE id = ?`).run(...health.params, existing.id);
+        const current = db.prepare('SELECT * FROM tokens WHERE id = ?').get(existing.id);
+        if (!current) throw new Error('Token not found.');
+        const health = tokenHealthUpdate(current, { hpChange: -roll.total }, session.id);
+        if (health.error) {
+          const invalid = new Error(health.error);
+          invalid.expose = true;
+          throw invalid;
+        }
+        if (health.sets.length === 0) {
+          const invalid = new Error('Nothing to update.');
+          invalid.expose = true;
+          throw invalid;
+        }
+        db.prepare(`UPDATE tokens SET ${health.sets.join(', ')} WHERE id = ?`).run(...health.params, current.id);
         return true;
       })();
     } catch (err) {
-      console.error('Could not apply damage', {
-        rollId: roll.id,
-        tokenId: existing.id,
-        message: err instanceof Error ? err.message : String(err),
-      });
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('Could not apply damage', { rollId: roll.id, tokenId: existing.id, message });
+      if (err && err.expose) return res.status(400).json({ error: message });
       return res.status(500).json({ error: 'Could not apply that damage.' });
     }
     if (!committed) return res.status(409).json({ error: 'That damage was already applied.' });
 
     const row = db.prepare('SELECT * FROM tokens WHERE id = ?').get(existing.id);
     publishToken(session.id, row);
-    const event = { type: 'roll-applied', rollId: roll.id };
-    if (roll.hidden === 1) publishToGms(session.id, event);
-    else publish(session.id, event);
+    appliedEvent();
     res.json({ token: tokenJson(row, isAdmin) });
   });
 
@@ -1201,6 +1618,9 @@ function registerTableRoutes(app, deps) {
     if (!isAdmin && existing.owner_user_id !== req.user.id) {
       return res.status(403).json({ error: 'Not yours to delete.' });
     }
+    if (!isAdmin && !sceneIsActive(existing.scene_id)) {
+      return res.status(403).json({ error: 'You can only remove tokens on the active scene.' });
+    }
     const previousImage = existing.image_path;
     db.prepare('DELETE FROM tokens WHERE id = ?').run(existing.id);
     if (previousImage) releaseUpload(previousImage);
@@ -1233,6 +1653,7 @@ function registerTableRoutes(app, deps) {
     ).run(scene.id, x1, y1, x2, y2, door, open);
     const wall = wallJson(db.prepare('SELECT * FROM walls WHERE id = ?').get(insertedId(info)));
     publishOnScene(session.id, wall.sceneId, { type: 'wall', wall }, false);
+    syncPlayerVision(session.id, wall.sceneId);
     res.json({ wall });
   });
 
@@ -1268,6 +1689,7 @@ function registerTableRoutes(app, deps) {
     db.prepare(`UPDATE walls SET ${sets.join(', ')} WHERE id = ?`).run(...params, existing.id);
     const wall = wallJson(db.prepare('SELECT * FROM walls WHERE id = ?').get(existing.id));
     publishOnScene(session.id, wall.sceneId, { type: 'wall', wall }, false);
+    syncPlayerVision(session.id, wall.sceneId);
     res.json({ wall });
   });
 
@@ -1279,6 +1701,7 @@ function registerTableRoutes(app, deps) {
     if (!existing) return res.status(404).json({ error: 'Wall not found.' });
     db.prepare('DELETE FROM walls WHERE id = ?').run(existing.id);
     publish(session.id, { type: 'wall-removed', wallId: existing.id });
+    syncPlayerVision(session.id, existing.scene_id);
     res.json({ ok: true });
   });
 
@@ -1341,6 +1764,7 @@ function registerTableRoutes(app, deps) {
     const info = db.prepare('INSERT INTO fog_reveals (scene_id, polygon) VALUES (?, ?)').run(scene.id, JSON.stringify(polygon));
     const fog = fogJson(db.prepare('SELECT * FROM fog_reveals WHERE id = ?').get(insertedId(info)));
     publishOnScene(session.id, fog.sceneId, { type: 'fog', fog }, false);
+    syncPlayerVision(session.id, fog.sceneId);
     res.json({ fog });
   });
 
@@ -1352,6 +1776,7 @@ function registerTableRoutes(app, deps) {
     if (!existing) return res.status(404).json({ error: 'Fog reveal not found.' });
     db.prepare('DELETE FROM fog_reveals WHERE id = ?').run(existing.id);
     publish(session.id, { type: 'fog-removed', fogId: existing.id });
+    syncPlayerVision(session.id, existing.scene_id);
     res.json({ ok: true });
   });
 
@@ -1512,7 +1937,7 @@ function registerTableRoutes(app, deps) {
   });
 
   app.post('/api/sessions/:id/call/join', requireAuth, (req, res) => {
-    const session = memberSession(req, res, isMember);
+    const session = rejectUnlessMember(req.params.id, req.user.id, res);
     if (!session) return;
     const body = req.body || {};
     const muted = optionalBool(body, 'muted');
@@ -1533,18 +1958,19 @@ function registerTableRoutes(app, deps) {
   });
 
   app.post('/api/sessions/:id/call/leave', requireAuth, (req, res) => {
-    const session = memberSession(req, res, isMember);
-    if (!session) return;
+    const session = db.prepare('SELECT id FROM sessions WHERE id = ?').get(req.params.id);
+    if (!session) return res.status(404).json({ error: 'Session not found.' });
+    const member = isMember(session.id, req.user.id);
     const room = getRoom(session.id);
-    if (room && room.delete(req.user.id)) {
-      if (room.size === 0) callRooms.delete(roomKey(session.id));
-      publish(session.id, { type: 'call-leave', userId: req.user.id });
-    }
+    const inRoom = !!(room && room.has(req.user.id));
+    if (!member && !inRoom) return res.status(404).json({ error: 'Session not found.' });
+    removeCallPeer(session.id, req.user.id, publish);
+    if (member) pruneCallRoom(session.id);
     res.json({ ok: true });
   });
 
   app.post('/api/sessions/:id/call/signal', requireAuth, (req, res) => {
-    const session = memberSession(req, res, isMember);
+    const session = rejectUnlessMember(req.params.id, req.user.id, res);
     if (!session) return;
     if (!allowSignal(req.user.id)) {
       logFailure('Call signal failed', session.id, 'Too many call signals.');
@@ -1561,11 +1987,13 @@ function registerTableRoutes(app, deps) {
       return res.status(400).json({ error: 'Cannot signal yourself.' });
     }
     if (!isMember(session.id, toUserId)) {
+      removeCallPeer(session.id, toUserId, publish);
       logFailure('Call signal failed', session.id, 'Signal target is not a member.');
       return res.status(400).json({ error: 'That player is not in this session.' });
     }
     const room = getRoom(session.id);
-    if (!room || !room.has(req.user.id)) {
+    if (!isMember(session.id, req.user.id) || !room || !room.has(req.user.id)) {
+      removeCallPeer(session.id, req.user.id, publish);
       logFailure('Call signal failed', session.id, 'Sender has not joined the call.');
       return res.status(400).json({ error: 'Join the call before sending a signal.' });
     }
@@ -1637,7 +2065,7 @@ function registerTableRoutes(app, deps) {
   });
 
   app.patch('/api/sessions/:id/call/state', requireAuth, (req, res) => {
-    const session = memberSession(req, res, isMember);
+    const session = rejectUnlessMember(req.params.id, req.user.id, res);
     if (!session) return;
     const room = getRoom(session.id);
     const peer = room && room.get(req.user.id);
@@ -1661,4 +2089,4 @@ function registerTableRoutes(app, deps) {
   });
 }
 
-module.exports = { registerTableRoutes };
+module.exports = { registerTableRoutes, removeCallPeer, visibleTokenIdSet };

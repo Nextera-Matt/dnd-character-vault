@@ -83,7 +83,7 @@ test("one class in the subtitle wins, two stay ambiguous until a class is saved,
   assert.equal(detectSheetClass({ subtitle: "Aasimar · Innate Sorcery" }), "sorcerer");
 });
 
-test("sorcerer 3 to 4 yields the level 4 table, and Caelric's outside spells do not count", () => {
+test("sorcerer 3 to 4 yields the level 4 table, and class-list spells count", () => {
   const sorcerer = classById("sorcerer");
   assert.ok(sorcerer);
   const row = levelRow(sorcerer, 4);
@@ -133,11 +133,11 @@ test("sorcerer 3 to 4 yields the level 4 table, and Caelric's outside spells do 
     "Light",
     "Minor Illusion",
     "Shocking Grasp",
+    "Mage Hand",
+    "Toll the Dead",
+    "Prestidigitation",
   ]);
-  assert.equal(countedSpells("sorcerer", "Sorcerer", cantrips, "cantrip").length, 5);
-  for (const name of ["Mage Hand", "Toll the Dead", "Prestidigitation"]) {
-    assert.equal(countedCantrips.some((card) => card.name === name), false);
-  }
+  assert.equal(countedSpells("sorcerer", "Sorcerer", cantrips, "cantrip").length, 8);
 
   const prepared = [
     { name: "Magic Missile", tag: "Sorcerer" },
@@ -145,10 +145,13 @@ test("sorcerer 3 to 4 yields the level 4 table, and Caelric's outside spells do 
     { name: "Detect Magic", tag: "Sorcerer" },
     { name: "Darkness", tag: "Sorcerer" },
   ];
-  assert.deepEqual(sorcererPrepared(prepared).map((card) => card.name), ["Magic Missile"]);
-  for (const name of ["Shield", "Detect Magic", "Darkness"]) {
-    assert.equal(countedSpells("sorcerer", "Sorcerer", prepared, "prepared").some((card) => card.name === name), false);
-  }
+  assert.deepEqual(sorcererPrepared(prepared).map((card) => card.name), [
+    "Magic Missile",
+    "Shield",
+    "Detect Magic",
+    "Darkness",
+  ]);
+  assert.equal(countedSpells("sorcerer", "Sorcerer", prepared, "prepared").length, 4);
 });
 
 test("level-down refuses to drop a slot total below its used pips", () => {

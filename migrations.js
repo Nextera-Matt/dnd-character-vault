@@ -5,7 +5,16 @@ function hasColumn(db, table, column) {
   return db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
 }
 
+function hasTable(db, table) {
+  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+}
+
 function migrate(db) {
+  // Bumped when a password is reset so cookies issued before the reset no longer match.
+  if (hasTable(db, 'users') && !hasColumn(db, 'users', 'session_generation')) {
+    db.exec('ALTER TABLE users ADD COLUMN session_generation INTEGER NOT NULL DEFAULT 0');
+  }
+
   // A session can have several GMs. Existing sessions start with their creator
   // as GM; the NOT EXISTS guard keeps a later transfer from being undone on restart.
   if (!hasColumn(db, 'session_members', 'role')) {
@@ -78,6 +87,18 @@ function migrate(db) {
       UNIQUE (encounter_id, token_id)
     );
   `);
+
+  // datetime('now') is whole seconds, so two saves in the same second stored
+  // the same updated_at and If-Match could not tell them apart. Give each
+  // existing row a unique sub-second value once. Later writes store
+  // milliseconds (they contain a dot) and are left alone.
+  if (hasTable(db, 'characters') && hasColumn(db, 'characters', 'updated_at')) {
+    db.exec(`
+      UPDATE characters
+      SET updated_at = printf('%s.%06d', updated_at, id)
+      WHERE updated_at NOT LIKE '%.%';
+    `);
+  }
 }
 
 module.exports = { migrate };

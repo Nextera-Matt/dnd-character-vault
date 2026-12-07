@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   abilityIncreasePrompt,
   activeChoices,
@@ -12,6 +12,7 @@ import {
   changedResources,
   choiceGaps,
   choiceOptions,
+  draconicResilienceHp,
   ABILITY_LABEL,
   classById,
   classCatalog,
@@ -35,6 +36,7 @@ import {
   selectedNames,
   slotsDiffer,
   sorceryPointValue,
+  spellChoiceLevel,
   spellLevelOnList,
   spellsFromLists,
   suggestAsi,
@@ -48,7 +50,7 @@ import {
 import { CharacterCreator } from "@/components/CharacterCreator";
 import { opensCreator, sheetNeedsCreation, syncAutomaticTotals } from "@/lib/creation";
 import { abilityScore, characterLevel, detectSheetClass, fmtMod, mod, normalizeSlots, rollDie } from "@/lib/sheet";
-import { detectSheetSpecies, speciesExtraHp, speciesLevelEvent } from "@/lib/species";
+import { detectSheetSpecies, dropLineageSpells, speciesExtraHp, speciesLevelEvent } from "@/lib/species";
 import type { CharacterData, SpellCard } from "@/lib/types";
 
 const LEVEL_TIP = "Editing the subtitle does not level you up. Raising the level by 1 opens what you gain. Lowering it by 1 opens what to remove. Change one level at a time.";
@@ -226,8 +228,6 @@ function SpellAdder({
         {classDef.name} table: {need}. Counting now: {counted.length}
         {counted.length ? ` (${counted.map((card) => card.name).join(", ")})` : ""}.
         {classDef.spellcastingAbility ? ` Spell attacks use ${ABILITY_LABEL[classDef.spellcastingAbility]}.` : ""}
-        {classDef.id === "sorcerer" && kind === "cantrip" ? " Mage Hand, Toll the Dead, and Prestidigitation do not count." : ""}
-        {classDef.id === "sorcerer" && kind === "prepared" ? " Shield, Detect Magic, and Darkness do not count." : ""}
       </p>
       {counted.length < need ? (
         <>
@@ -361,12 +361,14 @@ function ChoiceBlock({
   data,
   level,
   onPatch,
+  afterSave,
 }: {
   def: ClassDef;
   choice: ChoiceDef;
   data: CharacterData;
   level: number;
   onPatch: (mutator: (draft: CharacterData) => void) => void;
+  afterSave?: (draft: CharacterData, choice: ChoiceDef) => void;
 }) {
   const choices = readChoices(data.choices);
   const max = allowedCount(def, choice, level, choices.subclass);
@@ -379,7 +381,10 @@ function ChoiceBlock({
       selected={selectedNames(choices, choice)}
       max={Math.max(1, max)}
       custom={choice.custom}
-      onSave={(names) => onPatch((draft) => saveChoice(draft, def, choice, names, level))}
+      onSave={(names) => onPatch((draft) => {
+        saveChoice(draft, def, choice, names, level);
+        afterSave?.(draft, choice);
+      })}
     />
   );
 }
@@ -413,7 +418,7 @@ function saveChoice(draft: CharacterData, def: ClassDef, choice: ChoiceDef, name
   if (spellish) {
     for (const name of names) {
       if (before.some((item) => item.toLowerCase() === name.toLowerCase())) continue;
-      const spellLevel = choice.spellLevel ?? choice.spellLevelByGrant[String(level)] ?? spellLevelOnList(def, name, 1);
+      const spellLevel = spellChoiceLevel(def, choice, name, level);
       const list: "cantrips" | "prepared" = spellLevel <= 0 ? "cantrips" : "prepared";
       const card = makeSpellCard(name, def.name, Math.max(0, spellLevel), draft.abilities, Number(draft.vitals.prof) || 0, def.spellcastingAbility);
       if (!card) continue;
@@ -498,7 +503,7 @@ export function LevelGuide({
     onPatch((draft) => {
       const previous = draft.abilities.map((ability) => ({ key: ability.key, score: ability.score }));
       const next = ensureChoices(draft);
-      const result = applyAbilityIncrease(draft.abilities, next, to, increase, { another: already != null });
+      const result = applyAbilityIncrease(draft.abilities, next, to, increase, { another: already != null, maximum: kind === "epic" ? 30 : 20 });
       if (!result.applied) return;
       draft.abilities = result.abilities;
       syncAutomaticTotals(draft, previous);
@@ -529,6 +534,33 @@ export function LevelGuide({
   const speciesNow = detectSheetSpecies({ subtitle: data.subtitle, choices });
   const speciesEvent = speciesNow && !down ? speciesLevelEvent(speciesNow.id, choices.speciesLineage, to) : null;
   const tough = speciesExtraHp(speciesNow?.id || "");
+  const draconicHpNoted = useRef(false);
+  const lineageLock = useRef(false);
+  const [lineageNote, setLineageNote] = useState("");
+  const resilienceUp = draconicHpNoted.current ? 0 : draconicResilienceHp(choices.subclass, to);
+  const resilienceDown = draconicResilienceHp(choices.subclass, from);
+
+  useEffect(() => {
+    if (!down || lineageLock.current || !speciesNow) return;
+    const event = speciesLevelEvent(speciesNow.id, choices.speciesLineage, from);
+    const spells = event?.spells ?? [];
+    if (!spells.length) return;
+    const hasSpell = spells.some((spell) => {
+      const list = spell.list === "cantrips" ? data.cantrips : data.prepared;
+      return (list || []).some(
+        (card) =>
+          (card.name || "").trim().toLowerCase() === spell.name.toLowerCase() &&
+          (card.tag || "").trim().toLowerCase() === spell.tag.toLowerCase(),
+      );
+    });
+    if (!hasSpell) return;
+    lineageLock.current = true;
+    setLineageNote(spells.map((spell) => spell.name).join(", "));
+    onPatch((draft) => {
+      draft.cantrips = dropLineageSpells(draft.cantrips || [], spells);
+      draft.prepared = dropLineageSpells(draft.prepared || [], spells);
+    });
+  }, [down, from, speciesNow, choices.speciesLineage, data.cantrips, data.prepared, onPatch]);
 
   if (!def || !row) {
     return (
@@ -620,11 +652,11 @@ export function LevelGuide({
               {down ? (
                 hpTaken ? <p className="guide-done">Average gain subtracted.</p> : (
                   <>
-                    <p className="step-help">Remove the hit points you added at level {from}. The average was {average} (d{def.hitDie} average plus CON {fmtMod(conMod)}).{tough ? " Dwarven Toughness added 1 more." : ""} Your roll may have been different.</p>
+                    <p className="step-help">Remove the hit points you added at level {from}. The average was {average} (d{def.hitDie} average plus CON {fmtMod(conMod)}).{tough ? " Dwarven Toughness added 1 more." : ""}{resilienceDown ? ` Draconic Resilience added ${resilienceDown} more.` : ""} Your roll may have been different.</p>
                     <div className="pick-grid">
-                      <button type="button" className="pick-card" onClick={() => { addHp(-(average + tough)); moveStep(1); }}>
+                      <button type="button" className="pick-card" onClick={() => { addHp(-(average + tough + resilienceDown)); moveStep(1); }}>
                         <span className="pick-kicker">Average</span>
-                        <span>Subtract average gain ({average + tough})</span>
+                        <span>Subtract average gain ({average + tough + resilienceDown})</span>
                       </button>
                     </div>
                   </>
@@ -643,11 +675,11 @@ export function LevelGuide({
                 )
               ) : hpTaken ? <p className="guide-done">Hit points added.</p> : (
                 <>
-                  <p className="step-help">One {def.name.toLowerCase()} hit die, d{def.hitDie} + CON mod. Average is {Math.floor(def.hitDie / 2) + 1} + CON ({fmtMod(conMod)}) = {average}.{tough ? ` Dwarven Toughness adds ${tough} more.` : ""}</p>
+                  <p className="step-help">One {def.name.toLowerCase()} hit die, d{def.hitDie} + CON mod. Average is {Math.floor(def.hitDie / 2) + 1} + CON ({fmtMod(conMod)}) = {average}.{tough ? ` Dwarven Toughness adds ${tough} more.` : ""}{resilienceUp ? ` Draconic Resilience adds ${resilienceUp} more.` : ""} A roll is at least 1 after Constitution and Dwarven Toughness.</p>
                   <div className="pick-grid">
-                    <button type="button" className="pick-card" onClick={() => { addHp(average + tough); moveStep(1); }}>
+                    <button type="button" className="pick-card" onClick={() => { if (resilienceUp) draconicHpNoted.current = true; addHp(average + tough + resilienceUp); moveStep(1); }}>
                       <span className="pick-kicker">Average</span>
-                      <span>Take average ({average + tough})</span>
+                      <span>Take average ({average + tough + resilienceUp})</span>
                     </button>
                     <button type="button" className="pick-card" onClick={() => setHpDie(rollDie(def.hitDie))}>
                       <span className="pick-kicker">Roll</span>
@@ -655,9 +687,9 @@ export function LevelGuide({
                       <span className="pick-note">{hpDie == null ? "Then add the roll and Constitution." : `Rolled ${hpDie}.`}</span>
                     </button>
                     {hpDie != null ? (
-                      <button type="button" className="pick-card" onClick={() => { addHp(hpDie + conMod + tough); moveStep(1); }}>
+                      <button type="button" className="pick-card" onClick={() => { if (resilienceUp) draconicHpNoted.current = true; addHp(Math.max(1, hpDie + conMod + tough) + resilienceUp); moveStep(1); }}>
                         <span className="pick-kicker">Add the roll</span>
-                        <span>Add {hpDie} + CON mod{tough ? " + Dwarven Toughness" : ""} = {hpDie + conMod + tough}</span>
+                        <span>Add {hpDie} + CON mod{tough ? " + Dwarven Toughness" : ""} = {Math.max(1, hpDie + conMod + tough) + resilienceUp}</span>
                       </button>
                     ) : null}
                   </div>
@@ -715,12 +747,12 @@ export function LevelGuide({
                             type="button"
                             className={`pick-card ability-tile${plusTwo === ability.key ? " is-selected" : ""}`}
                             aria-pressed={plusTwo === ability.key}
-                            aria-label={`+2 ${ability.key}, ${ability.score} to ${ability.score + 2}, ${fmtMod(mod(ability.score))} to ${fmtMod(mod(ability.score + 2))}`}
+                            aria-label={`+2 ${ability.key}, ${ability.score} to ${Math.min(kind === "epic" ? 30 : 20, ability.score + 2)}, ${fmtMod(mod(ability.score))} to ${fmtMod(mod(Math.min(kind === "epic" ? 30 : 20, ability.score + 2)))}`}
                             onClick={() => setPlusTwo(ability.key)}
                           >
                             <span className="ability-key">{ability.key}</span>
                             <span className="ability-score">{ability.score}</span>
-                            <span className="ability-mod">{fmtMod(mod(ability.score))} to {ability.score + 2}</span>
+                            <span className="ability-mod">{fmtMod(mod(ability.score))} to {Math.min(kind === "epic" ? 30 : 20, ability.score + 2)}</span>
                           </button>
                         ))}
                       </div>
@@ -825,7 +857,22 @@ export function LevelGuide({
           {currentStep.id === "choices" ? (
             <>
               {!down && choicesNow.length ? choicesNow.slice(0, 1).map((choice) => (
-                <ChoiceBlock key={choice.id} def={def} choice={choice} data={data} level={to} onPatch={onPatch} />
+                <ChoiceBlock
+                  key={choice.id}
+                  def={def}
+                  choice={choice}
+                  data={data}
+                  level={to}
+                  onPatch={onPatch}
+                  afterSave={(draft, saved) => {
+                    if (saved.storage !== "subclass" || draconicHpNoted.current) return;
+                    const bonus = draconicResilienceHp(readChoices(draft.choices).subclass, to);
+                    if (!bonus) return;
+                    draconicHpNoted.current = true;
+                    draft.vitals.hpMax = Math.max(0, draft.vitals.hpMax + bonus);
+                    draft.vitals.hpCur = Math.max(0, draft.vitals.hpCur + bonus);
+                  }}
+                />
               )) : null}
               {!down && choicesNow.length === 0 ? <p className="guide-done">Those choices are saved.</p> : null}
               {!down && choicesNow.length > 1 ? <p className="guide-done">{choicesNow.length - 1} more after this one.</p> : null}
@@ -842,6 +889,10 @@ export function LevelGuide({
                         if (choice.storage === "expertise") {
                           const skill = draft.skills.find((row) => row.name.toLowerCase() === pick.name.toLowerCase());
                           if (skill && !next.expertise.some((item) => item.name.toLowerCase() === pick.name.toLowerCase())) skill.expertise = false;
+                        }
+                        if (choice.id === "primalKnowledge" || choice.id === "bonusSkills") {
+                          const skill = draft.skills.find((row) => row.name.toLowerCase() === pick.name.toLowerCase());
+                          if (skill) skill.proficient = false;
                         }
                       })}
                     >
@@ -942,6 +993,7 @@ export function LevelGuide({
                   </div>
                 </div>
               ) : null}
+              {lineageNote ? <p className="guide-done">Removed {lineageNote}. Those lineage spells were gained at level {from}.</p> : null}
               {!down && milestones ? <p className="guide-done">Next milestones. {milestones}</p> : null}
             </>
           ) : null}

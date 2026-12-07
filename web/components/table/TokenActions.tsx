@@ -132,7 +132,23 @@ export function TokenActions({ sessionId, token, tokens, party, npcs, isGm, onEr
       if (!sheet || !linked) return;
       const result = castFromToken(card, normalizeSlots(sheet.slots));
       if (!result.ok) throw new Error(result.error);
-      if (result.edit) await sendCombatEdit(sessionId, linked, result.edit);
+      if (result.edit) {
+        const spellFreeUsed: Record<string, number> = {};
+        for (const spell of sheet.prepared || []) {
+          if (spell.name && (spell.free || 0) > 0) spellFreeUsed[spell.name] = spell.freeUsed || 0;
+        }
+        await sendCombatEdit(
+          sessionId,
+          {
+            id: linked.id,
+            updatedAt: linked.updatedAt,
+            slots: sheet.slots,
+            resourcesUsed: sheet.vitals.resourcesUsed,
+            spellFreeUsed,
+          },
+          result.edit,
+        );
+      }
     });
 
   const changeNpcHp = (sign: 1 | -1) =>

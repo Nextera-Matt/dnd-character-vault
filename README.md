@@ -19,7 +19,7 @@ One login can sit in several campaigns. The Vault groups your characters by sess
 
 ## What's on the table
 
-**The sheet.** A blank one walks you through species, class, and ability scores — standard array, or 4d6 drop the lowest — then species grants, class skills, languages, level 1 features, and a starting package or the gold pile. Pick a weapon and it becomes an attack. Level up or down one level at a time, for all 12 classes in the SRD. Choices are pickers, and the note you wrote stays on that row.
+**The sheet.** A blank one walks you through species, one of the four SRD backgrounds, and class, then ability scores — standard array, or 4d6 drop the lowest — plus the background's +2/+1 or +1 to each of its three abilities. Then species grants, class skills, languages, level 1 features, and a starting package from both the class and the background. Pick a weapon and it becomes an attack. Level up or down one level at a time, for all 12 classes in the SRD. Choices are pickers, and the note you wrote stays on that row.
 
 Edits save themselves. Older versions stick around, and putting one back can be undone.
 

@@ -97,6 +97,12 @@ export type CharacterChoices = {
   speciesSkills: string[];
   speciesFeatSkills: string[];
   speciesGranted: boolean;
+  background: string;
+  backgroundTool: string;
+  backgroundMode: "" | "split" | "even";
+  backgroundPlusTwo: string;
+  backgroundPlusOne: string;
+  backgroundPackage: string;
   metamagic: GainedPick[];
   fightingStyle: GainedPick[];
   expertise: GainedPick[];
@@ -156,6 +162,12 @@ export function emptyChoices(): CharacterChoices {
     speciesSkills: [],
     speciesFeatSkills: [],
     speciesGranted: false,
+    background: "",
+    backgroundTool: "",
+    backgroundMode: "",
+    backgroundPlusTwo: "",
+    backgroundPlusOne: "",
+    backgroundPackage: "",
     metamagic: [],
     fightingStyle: [],
     expertise: [],
@@ -208,6 +220,12 @@ export function readChoices(raw: unknown): CharacterChoices {
   choices.speciesSkills = asNameList(record.speciesSkills);
   choices.speciesFeatSkills = asNameList(record.speciesFeatSkills);
   choices.speciesGranted = record.speciesGranted === true;
+  if (typeof record.background === "string") choices.background = record.background.trim().toLowerCase();
+  if (typeof record.backgroundTool === "string") choices.backgroundTool = record.backgroundTool.trim();
+  if (record.backgroundMode === "split" || record.backgroundMode === "even") choices.backgroundMode = record.backgroundMode;
+  if (typeof record.backgroundPlusTwo === "string") choices.backgroundPlusTwo = record.backgroundPlusTwo.trim().toUpperCase();
+  if (typeof record.backgroundPlusOne === "string") choices.backgroundPlusOne = record.backgroundPlusOne.trim().toUpperCase();
+  if (record.backgroundPackage === "A" || record.backgroundPackage === "B") choices.backgroundPackage = record.backgroundPackage;
   const gained = Number(record.subclassGainedAt);
   if (Number.isFinite(gained) && gained > 0) choices.subclassGainedAt = Math.floor(gained);
   for (const key of LIST_KEYS) {
@@ -230,6 +248,14 @@ export function levelRow(def: ClassDef, level: number): ClassLevelRow | undefine
 
 export function averageHpGain(hitDie: number, conMod: number): number {
   return Math.floor(hitDie / 2) + 1 + conMod;
+}
+
+/** Draconic Resilience: +3 hit points at sorcerer level 3, then +1 at each later sorcerer level. */
+export function draconicResilienceHp(subclass: string, level: number): number {
+  if (!/draconic/i.test(subclass)) return 0;
+  if (level === 3) return 3;
+  if (level > 3) return 1;
+  return 0;
 }
 
 export function levelOneHp(hitDie: number, conMod: number): number {
@@ -356,16 +382,23 @@ export type AbilityIncrease =
  * A second call for that level leaves the scores unchanged unless `another` is set.
  * Level-down does not call this and does not remove the record.
  */
+function raiseScore(score: number, amount: number, maximum: number): number {
+  const raised = score + amount;
+  if (raised <= maximum) return raised;
+  return Math.max(score, maximum);
+}
+
 export function applyAbilityIncrease<T extends { key: string; score: number }>(
   abilities: T[],
   choices: CharacterChoices,
   level: number,
   increase: AbilityIncrease,
-  options?: { another?: boolean },
+  options?: { another?: boolean; maximum?: number },
 ): { applied: boolean; abilities: T[] } {
   if (asiRecordedAt(choices, level) && !options?.another) {
     return { applied: false, abilities };
   }
+  const maximum = options?.maximum ?? 20;
   const next = abilities.map((ability) => ({ ...ability }));
   let label = "";
   if (increase.mode === "feat") {
@@ -377,14 +410,14 @@ export function applyAbilityIncrease<T extends { key: string; score: number }>(
   } else if (increase.mode === "plusTwo") {
     const ability = next.find((row) => row.key === increase.key);
     if (!ability) return { applied: false, abilities };
-    ability.score += 2;
+    ability.score = raiseScore(ability.score, 2, maximum);
     label = `+2 ${increase.key}`;
   } else {
     let changed = false;
     for (const key of [increase.first, increase.second]) {
       const ability = next.find((row) => row.key === key);
       if (!ability) continue;
-      ability.score += 1;
+      ability.score = raiseScore(ability.score, 1, maximum);
       changed = true;
     }
     if (!changed) return { applied: false, abilities };
@@ -520,13 +553,9 @@ export function countedSpells<T extends { name?: string; tag?: string }>(classId
   });
 }
 
-const SORCERER_SKIP_CANTRIPS = new Set(["mage hand", "toll the dead", "prestidigitation"]);
-const SORCERER_SKIP_PREPARED = new Set(["shield", "detect magic", "darkness"]);
-
-export function excludedSpellName(classId: string, kind: "cantrip" | "prepared", name: string): boolean {
-  if (classId !== "sorcerer") return false;
-  const key = name.trim().toLowerCase();
-  return kind === "cantrip" ? SORCERER_SKIP_CANTRIPS.has(key) : SORCERER_SKIP_PREPARED.has(key);
+/** Class-list spells are offered by name. Spells from another feature are left out by their tag, not by this list. */
+export function excludedSpellName(_classId: string, _kind: "cantrip" | "prepared", _name: string): boolean {
+  return false;
 }
 
 export function spellsFromLists(listIds: string[], minLevel: number, maxLevel: number, exact: number | null): ClassSpellRef[] {
@@ -574,6 +603,23 @@ export function makeSpellCard(
 export function spellLevelOnList(def: ClassDef, name: string, fallback: number): number {
   const hit = def.spells.find((spell) => spell.name.toLowerCase() === name.trim().toLowerCase());
   return hit ? hit.level : fallback;
+}
+
+/**
+ * Spell level for a choice that names a level per grant.
+ * A 6th-level arcanum picked at 13 stays 6th. Between grants, the last grant still applies.
+ */
+export function spellChoiceLevel(def: ClassDef, choice: ChoiceDef, name: string, level: number): number {
+  if (choice.spellLevel != null) return choice.spellLevel;
+  const grants = Object.entries(choice.spellLevelByGrant)
+    .filter(([grantLevel]) => Number(grantLevel) <= level)
+    .map(([, spellLevel]) => spellLevel);
+  if (grants.length === 0) return spellLevelOnList(def, name, 1);
+  const listed = spellLevelOnList(def, name, -1);
+  if (grants.includes(listed)) return listed;
+  const exact = choice.spellLevelByGrant[String(level)];
+  if (exact != null) return exact;
+  return grants[grants.length - 1];
 }
 
 function grantApplies(grant: ChoiceGrant, subclass: string): boolean {
@@ -644,7 +690,7 @@ export function choiceOptions(def: ClassDef, choice: ChoiceDef, level: number): 
     const max = highestSlotLevel(row);
     const min = choice.id === "magicalDiscoveries" ? 0 : 1;
     const lists = choice.spellLists.length ? choice.spellLists : [def.id];
-    if (reached.length > 1 && choice.spellLevel == null) {
+    if (reached.length > 0 && choice.spellLevel == null) {
       return reached.flatMap((spellLevel) =>
         spellsFromLists(lists, spellLevel, spellLevel, spellLevel).map((spell) => ({
           name: spell.name,

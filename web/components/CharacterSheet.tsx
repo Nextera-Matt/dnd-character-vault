@@ -76,6 +76,61 @@ function loadedSheet(data: CharacterData): CharacterData {
   };
 }
 
+/** Combat fields a table event carries. Notes, gear, and in-progress typing stay on the sheet. */
+function applyRemoteCombat(sheet: CharacterData, character: SessionCharacter, keepName: boolean): CharacterData {
+  const tempHp = character.tempHp ?? 0;
+  return {
+    ...sheet,
+    charName: keepName ? sheet.charName : character.name,
+    slots: character.slots ?? sheet.slots,
+    prepared: mergeSpellFreeUses(sheet.prepared, character.spellFreeUsed),
+    vitals: {
+      ...sheet.vitals,
+      ac: character.ac,
+      hpCur: character.hpCur,
+      hpMax: character.hpMax,
+      tempHp,
+      conditions: character.conditions,
+      resourcesUsed: character.resourcesUsed ?? sheet.vitals.resourcesUsed,
+    },
+  };
+}
+
+function combatFieldsMatch(sheet: CharacterData, character: SessionCharacter): boolean {
+  const tempHp = character.tempHp ?? 0;
+  return (
+    sheet.vitals.hpCur === character.hpCur &&
+    sheet.vitals.hpMax === character.hpMax &&
+    sheet.vitals.ac === character.ac &&
+    (sheet.vitals.tempHp ?? 0) === tempHp &&
+    (sheet.vitals.conditions || "") === (character.conditions || "") &&
+    (!character.slots || JSON.stringify(sheet.slots) === JSON.stringify(character.slots)) &&
+    (!character.resourcesUsed ||
+      JSON.stringify(sheet.vitals.resourcesUsed || {}) === JSON.stringify(character.resourcesUsed)) &&
+    JSON.stringify(mergeSpellFreeUses(sheet.prepared, character.spellFreeUsed)) === JSON.stringify(sheet.prepared)
+  );
+}
+
+function readRemote(slot: { current: SessionCharacter | null }): SessionCharacter | null {
+  return slot.current;
+}
+
+function combatSignature(sheet: CharacterData): string {
+  const resources = sheet.vitals.resourcesUsed || {};
+  const spent: Record<string, number> = {};
+  for (const key of Object.keys(resources).sort()) spent[key] = resources[key] ?? 0;
+  return JSON.stringify({
+    ac: sheet.vitals.ac,
+    hpCur: sheet.vitals.hpCur,
+    hpMax: sheet.vitals.hpMax,
+    tempHp: sheet.vitals.tempHp ?? 0,
+    conditions: sheet.vitals.conditions || "",
+    resourcesUsed: spent,
+    slots: sheet.slots,
+    free: (sheet.prepared || []).map((spell) => [spell.name, spell.freeUsed ?? 0]),
+  });
+}
+
 export default function CharacterSheet({ charId }: { charId: string }) {
   const router = useRouter();
   const [payload, setPayload] = useState<CharacterPayload | null>(null);
@@ -90,6 +145,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   const [page, setPage] = useState<SheetPanel>("vitals");
   const [levelGuide, setLevelGuide] = useState<{ from: number; to: number } | null>(null);
   const [levelJumpNote, setLevelJumpNote] = useState("");
+  const [rollError, setRollError] = useState("");
   const dice = useRef<DiceHandle | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlight = useRef(false);
@@ -98,6 +154,15 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   const payloadRef = useRef<CharacterPayload | null>(null);
   const ownerRef = useRef(true);
   const updatedAtRef = useRef("");
+  /** Body the next PUT will send. Combat events patch this instead of a closed-over snapshot. */
+  const pendingSaveRef = useRef<CharacterData | null>(null);
+  const remoteCombatRef = useRef<SessionCharacter | null>(null);
+  const deferredCombatRef = useRef<SessionCharacter | null>(null);
+  /** True after the player edits HP, slots, or resources, until a newer table event arrives. */
+  const localCombatDirtyRef = useRef(false);
+  const dropSavesRef = useRef(false);
+  const sentBodyRef = useRef<CharacterData | null>(null);
+  const sentIfMatchRef = useRef("");
   const gearTouched = useRef(false);
   const gearCatalogRef = useRef<GearCatalog | null>(null);
   const srdSpells = useSrdSpells();
@@ -122,11 +187,30 @@ export default function CharacterSheet({ charId }: { charId: string }) {
     payloadRef.current = payload;
   }, [payload]);
 
+  function cancelQueuedSave() {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    pendingSaveRef.current = null;
+    saveRequested.current = false;
+  }
+
+  function withRemoteCombat(next: CharacterData): CharacterData {
+    const remote = remoteCombatRef.current;
+    if (!remote || localCombatDirtyRef.current) return next;
+    if (remote.updatedAt !== updatedAtRef.current) return next;
+    if (combatFieldsMatch(next, remote)) return next;
+    return applyRemoteCombat(next, remote, true);
+  }
+
   function scheduleSave(next: CharacterData) {
-    if (!ownerRef.current) return;
+    if (!ownerRef.current || dropSavesRef.current) return;
+    pendingSaveRef.current = withRemoteCombat(next);
     setSaveLabel("saving…");
     if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => void doSave(next), 500);
+    saveTimer.current = setTimeout(() => {
+      const latest = pendingSaveRef.current;
+      if (latest) void doSave(latest);
+    }, 500);
   }
 
   // The updater only returns the next sheet. Saving happens after commit.
@@ -136,7 +220,9 @@ export default function CharacterSheet({ charId }: { charId: string }) {
     setState((prev) => {
       if (!prev) return prev;
       const next = structuredClone(prev);
+      const before = combatSignature(prev);
       mutator(next);
+      if (combatSignature(next) !== before) localCombatDirtyRef.current = true;
       applyDerived(next);
       return next;
     });
@@ -163,41 +249,96 @@ export default function CharacterSheet({ charId }: { charId: string }) {
     } as CharacterData;
   }
 
-  async function doSave(data: CharacterData) {
+  async function doSave(fallback: CharacterData) {
+    if (dropSavesRef.current) return;
     if (inFlight.current) {
-      saveTimer.current = setTimeout(() => void doSave(stateRef.current || data), 300);
+      if (!pendingSaveRef.current) pendingSaveRef.current = withRemoteCombat(fallback);
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(() => {
+        const latest = pendingSaveRef.current ?? stateRef.current;
+        if (latest) void doSave(latest);
+      }, 300);
       return;
     }
-    inFlight.current = true;
+
+    const data = withRemoteCombat(pendingSaveRef.current ?? fallback);
+    const ifMatch = updatedAtRef.current;
     const body = sheetForSave(data);
+    pendingSaveRef.current = null;
+    sentBodyRef.current = body;
+    sentIfMatchRef.current = ifMatch;
+    deferredCombatRef.current = null;
+    inFlight.current = true;
+    let followUp: CharacterData | null = null;
     try {
       const saved = await api<{ ok: boolean; updatedAt: string }>(`/api/characters/${charId}`, {
         method: "PUT",
-        headers: updatedAtRef.current ? { "If-Match": updatedAtRef.current } : undefined,
+        headers: ifMatch ? { "If-Match": ifMatch } : undefined,
         body: JSON.stringify(body),
       });
-      if (saved.updatedAt) updatedAtRef.current = saved.updatedAt;
-      setSaveLabel("saved");
+      if (saved.updatedAt && saved.updatedAt > updatedAtRef.current) updatedAtRef.current = saved.updatedAt;
+      const deferred = readRemote(deferredCombatRef);
+      deferredCombatRef.current = null;
+      if (deferred && ownerRef.current) {
+        const savedStamp = saved.updatedAt || "";
+        const newerOnServer = deferred.updatedAt > savedStamp;
+        const wroteOverCombat =
+          deferred.updatedAt === ifMatch && deferred.updatedAt !== savedStamp && !combatFieldsMatch(body, deferred);
+        if (newerOnServer || wroteOverCombat) {
+          if (newerOnServer && deferred.updatedAt > updatedAtRef.current) updatedAtRef.current = deferred.updatedAt;
+          remoteCombatRef.current = deferred;
+          localCombatDirtyRef.current = false;
+          const combat = deferred;
+          setState((prev) => (prev && !combatFieldsMatch(prev, combat) ? applyRemoteCombat(prev, combat, true) : prev));
+          const queued = pendingSaveRef.current;
+          if (wroteOverCombat || queued) {
+            const base = queued ?? stateRef.current ?? body;
+            pendingSaveRef.current = applyRemoteCombat(base, combat, true);
+            followUp = pendingSaveRef.current;
+          }
+        }
+      }
+      if (!followUp) setSaveLabel("saved");
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
+        const keptMatch = updatedAtRef.current || ifMatch;
+        dropSavesRef.current = true;
+        cancelQueuedSave();
+        deferredCombatRef.current = null;
+        sentBodyRef.current = null;
         setSaveLabel("saved elsewhere — reloading");
         try {
           const p = await api<CharacterPayload>(`/api/characters/${charId}`);
-          updatedAtRef.current = p.updatedAt;
+          updatedAtRef.current = p.updatedAt || keptMatch;
+          remoteCombatRef.current = null;
+          localCombatDirtyRef.current = false;
           setPayload(p);
           gearTouched.current = false;
+          saveRequested.current = false;
           showLoadedSheet(p.data);
+          saveRequested.current = false;
           setSaveLabel("reloaded");
         } catch {
+          // Keep the last If-Match. Clearing it would let the next save overwrite the newer sheet.
+          if (!updatedAtRef.current) updatedAtRef.current = keptMatch;
           setSaveLabel("conflict — reload the page");
+        } finally {
+          dropSavesRef.current = false;
         }
         return;
       }
       setSaveLabel("save failed — retrying");
-      saveTimer.current = setTimeout(() => void doSave(stateRef.current || data), 2000);
+      if (!pendingSaveRef.current) pendingSaveRef.current = withRemoteCombat(stateRef.current ?? data);
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(() => {
+        const latest = pendingSaveRef.current ?? stateRef.current;
+        if (latest) void doSave(latest);
+      }, 2000);
+      return;
     } finally {
       inFlight.current = false;
     }
+    if (followUp && !dropSavesRef.current) void doSave(followUp);
   }
 
   useEffect(() => {
@@ -261,44 +402,53 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         return;
       }
       const character = message.character;
-      if (!character || character.id !== Number(charId) || inFlight.current) return;
-      const current = stateRef.current;
-      const tempHp = character.tempHp ?? 0;
-      const sameVitals =
-        !!current &&
-        current.vitals.hpCur === character.hpCur &&
-        current.vitals.hpMax === character.hpMax &&
-        current.vitals.ac === character.ac &&
-        (current.vitals.tempHp ?? 0) === tempHp &&
-        (current.vitals.conditions || "") === (character.conditions || "") &&
-        (!character.slots || JSON.stringify(current.slots) === JSON.stringify(character.slots)) &&
-        (!character.resourcesUsed ||
-          JSON.stringify(current.vitals.resourcesUsed || {}) === JSON.stringify(character.resourcesUsed)) &&
-        JSON.stringify(mergeSpellFreeUses(current.prepared, character.spellFreeUsed)) === JSON.stringify(current.prepared);
-      if (ownerRef.current && sameVitals) {
-        updatedAtRef.current = character.updatedAt;
+      if (!character || character.id !== Number(charId)) return;
+      const sent = sentBodyRef.current;
+      const sentMatch = sentIfMatchRef.current;
+      const stale = Boolean(updatedAtRef.current && character.updatedAt < updatedAtRef.current);
+      // A save can land with a newer If-Match and an older body. Keep the combat
+      // event for that version even if the echo already moved the stamp forward.
+      const missedBySave =
+        !!sent &&
+        !!sentMatch &&
+        !combatFieldsMatch(sent, character) &&
+        character.updatedAt >= sentMatch &&
+        (inFlight.current || character.updatedAt === sentMatch);
+      if (stale && !missedBySave) return;
+
+      const echoesSent = inFlight.current && !!sent && combatFieldsMatch(sent, character);
+      if (echoesSent) {
+        if (character.updatedAt > updatedAtRef.current) updatedAtRef.current = character.updatedAt;
+        if (!deferredCombatRef.current) remoteCombatRef.current = character;
         return;
       }
-      if (ownerRef.current) updatedAtRef.current = character.updatedAt;
-      setState((prev) =>
-        prev
-          ? {
-              ...prev,
-              charName: ownerRef.current ? prev.charName : character.name,
-              slots: character.slots ?? prev.slots,
-              prepared: mergeSpellFreeUses(prev.prepared, character.spellFreeUsed),
-              vitals: {
-                ...prev.vitals,
-                ac: character.ac,
-                hpCur: character.hpCur,
-                hpMax: character.hpMax,
-                tempHp,
-                conditions: character.conditions,
-                resourcesUsed: character.resourcesUsed ?? prev.vitals.resourcesUsed,
-              },
-            }
-          : prev,
-      );
+
+      if (!stale && character.updatedAt) updatedAtRef.current = character.updatedAt;
+      remoteCombatRef.current = character;
+      if (ownerRef.current) localCombatDirtyRef.current = false;
+      if (inFlight.current && sent && !combatFieldsMatch(sent, character)) deferredCombatRef.current = character;
+      if (pendingSaveRef.current) {
+        pendingSaveRef.current = applyRemoteCombat(pendingSaveRef.current, character, ownerRef.current);
+      }
+      if (missedBySave && !inFlight.current && ownerRef.current && !dropSavesRef.current) {
+        const base = pendingSaveRef.current ?? stateRef.current ?? sent;
+        if (base) {
+          pendingSaveRef.current = applyRemoteCombat(base, character, true);
+          setSaveLabel("saving…");
+          if (saveTimer.current) clearTimeout(saveTimer.current);
+          saveTimer.current = setTimeout(() => {
+            const latest = pendingSaveRef.current;
+            if (latest) void doSave(latest);
+          }, 0);
+        }
+      }
+      const displayed = stateRef.current;
+      const sameOnScreen =
+        !!displayed &&
+        combatFieldsMatch(displayed, character) &&
+        (ownerRef.current || displayed.charName === character.name);
+      if (sameOnScreen) return;
+      setState((prev) => (prev ? applyRemoteCombat(prev, character, ownerRef.current) : prev));
     }
     source.addEventListener("character", onCharacter);
     return () => {
@@ -316,6 +466,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
       total: roll.total,
     };
     if (current.isOwner) body.characterId = current.id;
+    setRollError("");
     void api(`/api/sessions/${current.sessionId}/rolls`, {
       method: "POST",
       body: JSON.stringify(body),
@@ -324,6 +475,8 @@ export default function CharacterSheet({ charId }: { charId: string }) {
         sessionId: current.sessionId,
         message: err instanceof Error ? err.message : String(err),
       });
+      setRollError("The table missed this roll.");
+      setSaveLabel("not shared");
     });
   }
 
@@ -497,7 +650,12 @@ export default function CharacterSheet({ charId }: { charId: string }) {
             </button>
           </span>
         ) : null}
-        <span className="font-[family-name:var(--font-mono)] text-[0.68rem] text-[var(--ink-dim)]">{saveLabel}</span>
+        <span
+          className={`font-[family-name:var(--font-mono)] text-[0.68rem] ${rollError ? "text-[var(--danger)]" : "text-[var(--ink-dim)]"}`}
+          role={rollError ? "status" : undefined}
+        >
+          {rollError || saveLabel}
+        </span>
         <button
           type="button"
           className={`btn ${mode === "table" ? "btn-primary" : ""}`}
@@ -1337,6 +1495,25 @@ function AttackRow({
   );
 }
 
+/** Beam count lives in the card notes ("1 beam", "2 beams"), the same prefix the rules engine writes. */
+function beamsNotedOn(card: SpellCard | undefined): number | null {
+  const match = /^(\d+) beams?\b/i.exec((card?.info || "").trim());
+  if (!match) return null;
+  const count = Number(match[1]);
+  return count > 0 ? count : null;
+}
+
+function spellDamageTitle(card: SpellCard | undefined): string {
+  if ((card?.level || 0) !== 0) return "Damage dice";
+  if (!/^eldritch blast$/i.test((card?.name || "").trim())) {
+    return "Damage dice. Cantrips add a die at levels 5, 11, and 17.";
+  }
+  const beams = beamsNotedOn(card);
+  if (beams === 1) return "Damage dice. 1 separate beam that deals 1d10.";
+  if (beams != null) return `Damage dice. ${beams} separate beams that each deal 1d10.`;
+  return "Damage dice. Separate beams that each deal 1d10.";
+}
+
 /** Typing a to-hit or damage on a card turns its formula off, so the next edit does not overwrite it. */
 function editSpellCard(card: SpellCard | undefined, field: keyof SpellCard, value: string) {
   if (!card) return;
@@ -1436,7 +1613,7 @@ function SpellGrid({
               className="w-16 text-center font-[family-name:var(--font-mono)] ghost-input"
               disabled={locked}
               aria-label="Spell damage"
-              title={(s?.level || 0) === 0 ? "Damage dice. Cantrips add a die at levels 5, 11, and 17." : "Damage dice"}
+              title={spellDamageTitle(s)}
               value={s?.damage ?? ""}
               onValue={(raw) => onChange(i, "damage", raw)}
             />

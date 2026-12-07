@@ -654,18 +654,21 @@ function featureBody(md, name) {
 
 function parseFeats(featsDir) {
   if (!fs.existsSync(featsDir)) return [];
+  const { plainRules } = require("./srd-rules");
   return fs.readdirSync(featsDir)
     .filter((name) => name.endsWith(".md") && name !== "Feats.md")
     .map((name) => {
       const raw = read(path.join(featsDir, name));
-      const title = raw.split("\n")[0].replace(/^#\s*/, "").trim();
-      const subtitle = (raw.split("\n").find((line) => line.startsWith("_")) || "").replace(/^_|_$/g, "");
+      const lines = raw.split("\n");
+      const title = lines[0].replace(/^#\s*/, "").trim();
+      const subtitle = (lines.find((line) => line.startsWith("_")) || "").replace(/^_|_$/g, "");
       let category = "General";
       if (/fighting style/i.test(subtitle)) category = "Fighting Style";
       else if (/epic boon/i.test(subtitle)) category = "Epic Boon";
       else if (/origin/i.test(subtitle)) category = "Origin";
-      const body = raw.split("\n").slice(1).join("\n");
-      return { name: title, category, detail: firstSentence(body.replace(subtitle, "")) };
+      const bodyStart = lines.findIndex((line) => line.startsWith("_"));
+      const detail = plainRules(lines.slice(bodyStart + 1).join("\n"));
+      return { name: title, category, detail };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }

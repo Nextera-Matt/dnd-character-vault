@@ -35,7 +35,7 @@ const NOTES: Partial<Record<ConditionName, string>> = {
 };
 
 const glossaryNote = new Map<string, string>(
-  GLOSSARY.filter((entry) => entry.cat === "Condition").map((entry) => [entry.term, entry.desc]),
+  GLOSSARY.filter((entry) => entry.cat === "Condition").map((entry) => [entry.term, entry.summary || entry.desc]),
 );
 
 export function conditionNote(name: ConditionName): string {

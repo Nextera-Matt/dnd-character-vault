@@ -156,6 +156,7 @@ function TableInner() {
   const [status, setStatus] = useState("");
   const [gridDraft, setGridDraft] = useState("");
   const [appliedRolls, setAppliedRolls] = useState<Set<number>>(() => new Set());
+  const applyingRoll = useRef(new Set<number>());
   const { npcs, encounter } = useTableCombat(sessionId, isAdmin, setError);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
@@ -836,31 +837,35 @@ function TableInner() {
   }
 
   async function applyDamage(roll: SessionRoll, target: TokenRecord) {
-    if (!sessionId || roll.applied || appliedRolls.has(roll.id)) return;
-    setAppliedRolls((prev) => new Set(prev).add(roll.id));
+    if (!sessionId || roll.applied || appliedRolls.has(roll.id) || applyingRoll.current.has(roll.id)) return;
+    applyingRoll.current.add(roll.id);
     try {
-      const character = target.characterId == null ? null : partyRef.current.find((item) => item.id === target.characterId);
-      if (character) {
-        const saved: CombatResult = await sendCombatEdit(sessionId, character, { hpChange: -roll.total });
-        setParty((prev) => prev.map((item) => (item.id === character.id ? { ...item, ...saved } : item)));
-      } else {
-        const saved = await api<{ token: Record<string, unknown> }>(`/api/sessions/${sessionId}/rolls/${roll.id}/apply`, { method: "POST" });
+      const saved = await api<{ token?: Record<string, unknown>; character?: CombatResult & { id: number } }>(
+        `/api/sessions/${sessionId}/rolls/${roll.id}/apply`,
+        { method: "POST" },
+      );
+      if (saved.token) {
         const next = asToken(saved.token);
         setTokens((prev) => prev.map((item) => (item.id === next.id ? next : item)));
       }
+      if (saved.character) {
+        const character = saved.character;
+        setParty((prev) => prev.map((item) => (item.id === character.id ? { ...item, ...character } : item)));
+      }
+      setAppliedRolls((prev) => new Set(prev).add(roll.id));
       setError("");
     } catch (err) {
+      // 409 means this roll was already subtracted. Any other failure, including a
+      // version conflict on the sheet, leaves the button ready to try again.
       if (err instanceof ApiError && err.status === 409) {
+        setAppliedRolls((prev) => new Set(prev).add(roll.id));
         setError("");
         return;
       }
       console.error("Could not apply damage", { rollId: roll.id, tokenId: target.id, err });
-      setAppliedRolls((prev) => {
-        const next = new Set(prev);
-        next.delete(roll.id);
-        return next;
-      });
       setError(err instanceof ApiError ? err.message : "Could not apply that damage.");
+    } finally {
+      applyingRoll.current.delete(roll.id);
     }
   }
 

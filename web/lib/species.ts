@@ -1,3 +1,4 @@
+import speciesText from "../public/data/srd-species.json";
 import { SKILL_LIST, abilityScore, fmtMod, knownSpellRoll, mod } from "./sheet";
 
 export type SpeciesSize = "Small" | "Medium";
@@ -78,6 +79,18 @@ export type SpeciesLevelEvent = {
 };
 
 const ORIGIN_FEATS = ["Alert", "Magic Initiate", "Savage Attacker", "Skilled"] as const;
+
+type SpeciesText = { id: string; traits: { title: string; body: string }[] };
+
+const SPECIES_TEXT = speciesText as SpeciesText[];
+
+/** SRD wording for a species trait. `chosen` records the pick the book leaves open. */
+function officialTrait(speciesId: string, title: string, fallback: string, chosen = ""): string {
+  const entry = SPECIES_TEXT.find((row) => row.id === speciesId);
+  const trait = entry?.traits.find((row) => row.title.toLowerCase() === title.toLowerCase());
+  const body = (trait?.body || fallback).trim();
+  return chosen ? `${body}\n\nChosen: ${chosen}.` : body;
+}
 
 const CASTING = new Set(["INT", "WIS", "CHA"]);
 
@@ -494,27 +507,46 @@ export function resolveSpeciesGrants(build: SpeciesBuild): SpeciesGrantResult | 
   }
   const traits: SpeciesGrantResult["traits"] = [];
   if (size) traits.push({ title: species.name, body: `${size} Humanoid. Speed ${speed} feet.`, source });
-  if (darkvision) traits.push({ title: "Darkvision", body: `${darkvision} feet.`, source });
+  if (darkvision) {
+    const written = officialTrait(species.id, "Darkvision", `You have Darkvision with a range of ${darkvision} feet.`);
+    traits.push({
+      title: "Darkvision",
+      body: written.replace(/range of \d+ feet/i, `range of ${darkvision} feet`),
+      source,
+    });
+  }
   if (lineage?.resistance && species.id === "dragonborn") {
-    traits.push({ title: "Draconic Ancestry", body: `${lineage.name} dragon. Breath weapon and resistance are ${lineage.resistance}.`, source });
-    traits.push({ title: "Damage Resistance", body: `Resistance to ${lineage.resistance} damage.`, source });
+    traits.push({
+      title: "Draconic Ancestry",
+      body: officialTrait(species.id, "Draconic Ancestry", `${lineage.name} dragon.`, `${lineage.name} dragon, ${lineage.resistance}`),
+      source,
+    });
+    traits.push({
+      title: "Damage Resistance",
+      body: officialTrait(species.id, "Damage Resistance", `Resistance to ${lineage.resistance} damage.`, lineage.resistance),
+      source,
+    });
   }
   if (lineage && species.id === "goliath") {
     traits.push({
       title: "Giant Ancestry",
-      body: `${lineage.name}. ${lineage.detail} Uses equal your proficiency bonus, regained on a Long Rest.`,
+      body: officialTrait(species.id, "Giant Ancestry", lineage.detail, lineage.name),
       source,
     });
   }
-  if (skill && species.id === "elf") traits.push({ title: "Keen Senses", body: `Proficiency in ${skill}.`, source });
-  if (skill && species.id === "human") traits.push({ title: "Skillful", body: `Proficiency in ${skill}.`, source });
+  if (skill && species.id === "elf") traits.push({ title: "Keen Senses", body: officialTrait(species.id, "Keen Senses", `Proficiency in ${skill}.`, skill), source });
+  if (skill && species.id === "human") traits.push({ title: "Skillful", body: officialTrait(species.id, "Skillful", `Proficiency in ${skill}.`, skill), source });
   if (feat) {
-    const extra = feat === "Skilled" ? ` Proficiency in ${skills.filter((row) => row.source.endsWith(":skilled")).map((row) => row.name).join(", ")}.` : "";
-    traits.push({ title: "Versatile", body: `Origin feat: ${feat}.${extra}`, source });
+    const skilled = skills.filter((row) => row.source.endsWith(":skilled")).map((row) => row.name).join(", ");
+    traits.push({
+      title: "Versatile",
+      body: officialTrait(species.id, "Versatile", `Origin feat: ${feat}.`, skilled ? `${feat} (${skilled})` : feat),
+      source,
+    });
   }
   for (const trait of species.traits) {
     if (species.id === "tiefling" && trait.title === "Otherworldly Presence" && !lineage) continue;
-    traits.push({ title: trait.title, body: trait.body, source });
+    traits.push({ title: trait.title, body: officialTrait(species.id, trait.title, trait.body), source });
   }
   const casting = castingAbility(build.spellAbility);
   const spells: SpeciesSpellGrant[] = [];
@@ -523,7 +555,12 @@ export function resolveSpeciesGrants(build: SpeciesBuild): SpeciesGrantResult | 
     const later = lineage.spells.map((spell) => `${spell.name} at level ${spell.atLevel}`).join(". ");
     traits.push({
       title: "Elven Lineage",
-      body: `${lineage.name}. ${cantrip ? `${cantrip}. ` : ""}${later}. Spellcasting ability ${abilityLabel(casting) || "not chosen"}.`,
+      body: officialTrait(
+        species.id,
+        "Elven Lineage",
+        `${lineage.name}. ${cantrip ? `${cantrip}. ` : ""}${later}.`,
+        `${lineage.name}${cantrip ? `, ${cantrip}` : ""}. Spellcasting ability ${abilityLabel(casting) || "not chosen"}`,
+      ),
       source,
     });
     if (cantrip) spells.push({ name: cantrip, level: 0, tag: spellTag("Elven Lineage"), list: "cantrips" });
@@ -531,7 +568,7 @@ export function resolveSpeciesGrants(build: SpeciesBuild): SpeciesGrantResult | 
   if (lineage && species.id === "gnome") {
     traits.push({
       title: "Gnomish Lineage",
-      body: `${lineage.name}. ${lineage.detail} Spellcasting ability ${abilityLabel(casting) || "not chosen"}.`,
+      body: officialTrait(species.id, "Gnomish Lineage", lineage.detail, `${lineage.name}. Spellcasting ability ${abilityLabel(casting) || "not chosen"}`),
       source,
     });
     for (const name of lineage.cantrips) spells.push({ name, level: 0, tag: spellTag("Gnomish Lineage"), list: "cantrips" });
@@ -542,10 +579,14 @@ export function resolveSpeciesGrants(build: SpeciesBuild): SpeciesGrantResult | 
   if (lineage && species.id === "tiefling") {
     traits.push({
       title: "Fiendish Legacy",
-      body: `${lineage.name}. Resistance to ${lineage.resistance} damage. ${lineage.detail} Spellcasting ability ${abilityLabel(casting) || "not chosen"}.`,
+      body: officialTrait(
+        species.id,
+        "Fiendish Legacy",
+        lineage.detail,
+        `${lineage.name}. Resistance to ${lineage.resistance} damage. Spellcasting ability ${abilityLabel(casting) || "not chosen"}`,
+      ),
       source,
     });
-    if (lineage.resistance) traits.push({ title: "Damage Resistance", body: `Resistance to ${lineage.resistance} damage.`, source });
     for (const name of lineage.cantrips) spells.push({ name, level: 0, tag: spellTag("Fiendish Legacy"), list: "cantrips" });
     spells.push({ name: "Thaumaturgy", level: 0, tag: spellTag("Otherworldly Presence"), list: "cantrips" });
   }
@@ -590,28 +631,27 @@ export function speciesLevelEvent(speciesId: string, lineageId: string, level: n
     }
   }
   if (species.id === "dragonborn" && level === 5) {
-    return {
-      title: "Draconic Flight",
-      body: "At level 5, a Bonus Action grants spectral wings for 10 minutes and a Fly Speed equal to your Speed. Once per Long Rest.",
-      spells: [],
-      trait: {
-        title: "Draconic Flight",
-        body: "At level 5, a Bonus Action grants spectral wings for 10 minutes and a Fly Speed equal to your Speed. Once per Long Rest.",
-      },
-    };
+    const body = officialTrait(species.id, "Draconic Flight", "At level 5 you can grant yourself a Fly Speed equal to your Speed.");
+    return { title: "Draconic Flight", body, spells: [], trait: { title: "Draconic Flight", body } };
   }
   if (species.id === "goliath" && level === 5) {
-    return {
-      title: "Large Form",
-      body: "At level 5, become Large for 10 minutes. Advantage on Strength checks and Speed +10. Once per Long Rest.",
-      spells: [],
-      trait: {
-        title: "Large Form",
-        body: "At level 5, become Large for 10 minutes. Advantage on Strength checks and Speed +10. Once per Long Rest.",
-      },
-    };
+    const body = officialTrait(species.id, "Large Form", "At level 5 you can become Large.");
+    return { title: "Large Form", body, spells: [], trait: { title: "Large Form", body } };
   }
   return null;
+}
+
+/** Drops lineage spells granted at this level. A class spell with the same name and a different tag stays. */
+export function dropLineageSpells<T extends { name?: string; tag?: string }>(
+  cards: T[],
+  spells: { name: string; tag: string }[],
+): T[] {
+  if (!spells.length) return cards;
+  return cards.filter((card) => {
+    const name = (card.name || "").trim().toLowerCase();
+    const tag = (card.tag || "").trim().toLowerCase();
+    return !spells.some((spell) => spell.name.toLowerCase() === name && spell.tag.toLowerCase() === tag);
+  });
 }
 
 export function speciesExtraHp(speciesId: string): number {
@@ -651,7 +691,7 @@ export function speciesClassSubtitle(current: string, speciesName: string, class
   return filled.join(" &middot; ");
 }
 
-export function nextCreationStep(build: SpeciesBuild, classId: string, granted: boolean): string {
+export function nextCreationStep(build: SpeciesBuild, classId: string, granted: boolean, backgroundId = ""): string {
   if (speciesGrantBlockers(build).length) {
     const species = speciesById(build.speciesId);
     if (!species) return "species";
@@ -663,6 +703,7 @@ export function nextCreationStep(build: SpeciesBuild, classId: string, granted: 
     if (knownFeat(build.feat) === "Skilled") return "featSkills";
     return "cantrip";
   }
+  if (!backgroundId) return "background";
   if (!classId) return "class";
   if (!granted) return "scores";
   return "skills";

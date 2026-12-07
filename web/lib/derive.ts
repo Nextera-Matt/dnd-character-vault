@@ -9,9 +9,11 @@ import {
   derivedSkillVal,
   detectSheetClass,
   fmtMod,
+  jackOfAllTradesBonus,
   knownSpellRoll,
   mod,
   normalizeSlots,
+  noteJackOfAllTrades,
 } from "./sheet";
 import type { Attack, CharacterData, SlotTier, SpellCard } from "./types";
 
@@ -90,14 +92,15 @@ export function deriveCombat(sheet: CharacterData): DerivedCombat {
   const level = characterLevel(sheet);
   const row = currentRow(def, level);
   const proficiency = proficiencyFor(sheet, row);
+  const choices = readChoices(sheet.choices);
   const spellAbility = def?.spellcastingAbility ?? null;
   const spellMod = spellAbility ? mod(abilityScore(sheet.abilities, spellAbility)) : 0;
   return {
     classId: def?.id ?? "",
     level,
     proficiency: row ? row.proficiency : null,
-    ac: formulaArmorClass(def?.id ?? "", sheet.abilities, sheet.gear, readChoices(sheet.choices).subclass),
-    initiative: derivedInit(sheet.abilities),
+    ac: formulaArmorClass(def?.id ?? "", sheet.abilities, sheet.gear, choices.subclass, choices.fightingStyle.map((pick) => pick.name)),
+    initiative: derivedInit(sheet.abilities, jackOfAllTradesBonus(sheet, proficiency)),
     spellAbility,
     spellAttack: spellAbility ? fmtMod(proficiency + spellMod) : null,
     spellSaveDc: spellAbility ? 8 + proficiency + spellMod : null,
@@ -108,11 +111,21 @@ export function deriveCombat(sheet: CharacterData): DerivedCombat {
   };
 }
 
-/** Cantrip dice grow by one die at character levels 5, 11, and 17. */
-export function scaleCantripDamage(base: string, level: number | null): string {
-  const steps = level == null ? 0 : [5, 11, 17].filter((at) => level >= at).length;
+function cantripSteps(level: number | null): number {
+  return level == null ? 0 : [5, 11, 17].filter((at) => level >= at).length;
+}
+
+/** Eldritch Blast adds beams, not dice. Every other cantrip adds one die at levels 5, 11, and 17. */
+export function scaleCantripDamage(base: string, level: number | null, spellName = ""): string {
+  if (/^eldritch blast$/i.test(spellName.trim())) return base;
+  const steps = cantripSteps(level);
   if (steps === 0) return base;
   return base.replace(/^(\d*)d(\d+)/i, (_match, count: string, sides: string) => `${(Number(count) || 1) + steps}d${sides}`);
+}
+
+/** One beam at levels 1–4, then another at 5, 11, and 17. Each beam is still one attack for 1d10. */
+export function eldritchBlastBeams(level: number | null): number {
+  return 1 + cantripSteps(level);
 }
 
 const SPECIES_TAG = /lineage|legacy|species|racial|ancestry/i;
@@ -137,13 +150,14 @@ export function derivedSpellRoll(
   proficiency: number,
   classAbility: AbilityKey | null,
   level: number | null,
-): { bonus: string; damage: string } | null {
+): { bonus: string; damage: string; beams?: number } | null {
   const roll = knownSpellRoll(card.name || "");
   if (!roll) return null;
   const ability = spellAbilityForCard(sheet, card, classAbility);
   const bonus = roll.attack && ability ? fmtMod(proficiency + mod(abilityScore(sheet.abilities, ability))) : "";
-  const damage = (card.level || 0) === 0 ? scaleCantripDamage(roll.damage, level) : roll.damage;
-  return { bonus, damage };
+  const eldritch = Boolean(roll.beams);
+  const damage = (card.level || 0) === 0 ? scaleCantripDamage(roll.damage, level, eldritch ? card.name || "" : "") : roll.damage;
+  return { bonus, damage, ...(eldritch ? { beams: eldritchBlastBeams(level) } : {}) };
 }
 
 function sameSlotTotals(current: SlotTier[], target: { level: number; total: number }[]): boolean {
@@ -168,6 +182,7 @@ function applyProficiency(draft: CharacterData, derived: DerivedCombat): void {
 
 function applySkillsAndInit(draft: CharacterData): void {
   const prof = Number(draft.vitals.prof) || 0;
+  noteJackOfAllTrades(draft.abilities, jackOfAllTradesBonus(draft, prof));
   for (const skill of draft.skills || []) {
     const formula = derivedSkillVal(draft.abilities, prof, skill);
     skill.override = settle(skill.override, skill.val === formula);
@@ -183,15 +198,27 @@ function applyArmorClass(draft: CharacterData, derived: DerivedCombat): void {
   if (!draft.vitals.acOverride) draft.vitals.ac = derived.ac;
 }
 
+function attackContext(draft: CharacterData): { classId: string; level: number | null; gear: unknown; fightingStyles: string[] } {
+  const detected = detectSheetClass(draft);
+  const choices = readChoices(draft.choices);
+  return {
+    classId: detected === "unknown" || detected === "ambiguous" ? "" : detected,
+    level: characterLevel(draft),
+    gear: draft.gear,
+    fightingStyles: choices.fightingStyle.map((pick) => pick.name),
+  };
+}
+
 function applyAttacks(draft: CharacterData): void {
   const prof = Number(draft.vitals.prof) || 0;
+  const context = attackContext(draft);
   const equipped = equippedWeaponNames(draft.gear);
   const equippedKeys = new Set(equipped.map((name) => name.toLowerCase()));
   const kept: Attack[] = [];
   for (const attack of draft.attacks || []) {
     const key = (attack.name || "").trim().toLowerCase();
     if (attack.fromGear && !equippedKeys.has(key)) continue;
-    const formula = attackForWeapon(attack.name || "", draft.abilities, prof);
+    const formula = attackForWeapon(attack.name || "", draft.abilities, prof, context);
     if (formula) {
       attack.override = settle(attack.override, attack.bonus === formula.bonus && attack.damage === formula.damage);
       if (!attack.override) {
@@ -204,7 +231,7 @@ function applyAttacks(draft: CharacterData): void {
   }
   for (const name of equipped) {
     if (kept.some((attack) => (attack.name || "").trim().toLowerCase() === name.toLowerCase())) continue;
-    const formula = attackForWeapon(name, draft.abilities, prof);
+    const formula = attackForWeapon(name, draft.abilities, prof, context);
     if (formula) kept.push({ ...formula, override: false, fromGear: true });
   }
   draft.attacks = kept;
@@ -219,7 +246,60 @@ function applySpells(draft: CharacterData, derived: DerivedCombat): void {
     if (card.override) continue;
     card.bonus = formula.bonus;
     card.damage = formula.damage;
+    if (formula.beams) card.info = beamNote(card.info, formula.beams);
   }
+}
+
+function beamNote(info: string | undefined, beams: number): string {
+  const note = beams === 1 ? "1 beam" : `${beams} beams`;
+  const rest = (info || "").replace(/^\d+ beams?(?:\. )?/, "").trim();
+  return rest ? `${note}. ${rest}` : note;
+}
+
+function spentCount(used: number): number {
+  const n = Math.floor(Number(used) || 0);
+  return n > 0 ? n : 0;
+}
+
+/**
+ * Rebuilds slot totals from the class table without throwing away spent pips.
+ * A tier lowerSlots would keep (used above the new total, including a tier the
+ * table dropped) stays as stored. A pact tier that moved level carries its
+ * spent count onto the new level, clamped to the new total.
+ */
+function applySlotTotals(current: SlotTier[], totals: { level: number; total: number }[], pact: boolean): SlotTier[] {
+  if (pact) return applyPactSlots(current, totals);
+  const next = totals.map((tier) => {
+    const existing = current.find((row) => row.level === tier.level);
+    const used = spentCount(existing?.used ?? 0);
+    if (existing && used > tier.total) return { level: existing.level, total: existing.total, used: existing.used };
+    return { level: tier.level, total: tier.total, used: Math.min(used, tier.total) };
+  });
+  for (const row of current) {
+    if (next.some((tier) => tier.level === row.level)) continue;
+    if (spentCount(row.used) > 0) next.push({ level: row.level, total: row.total, used: row.used });
+  }
+  return next.sort((a, b) => a.level - b.level);
+}
+
+function applyPactSlots(current: SlotTier[], totals: { level: number; total: number }[]): SlotTier[] {
+  const target = totals.find((tier) => tier.total > 0);
+  if (!target) return current.filter((row) => spentCount(row.used) > 0).map((row) => ({ ...row }));
+  const same = current.find((row) => row.level === target.level);
+  const others = current.filter((row) => row !== same && (row.total > 0 || spentCount(row.used) > 0));
+  if (same && spentCount(same.used) > target.total) {
+    const kept = others.filter((row) => spentCount(row.used) > 0).map((row) => ({ ...row }));
+    return [{ ...same }, ...kept].sort((a, b) => a.level - b.level);
+  }
+  let used = spentCount(same?.used ?? 0);
+  let carried: SlotTier | undefined;
+  if ((same?.total ?? 0) <= 0 && others.length === 1 && others[0].level !== target.level) {
+    carried = others[0];
+    used = spentCount(carried.used);
+  }
+  const pactTier = { level: target.level, total: target.total, used: Math.min(used, target.total) };
+  const kept = others.filter((row) => row !== carried && spentCount(row.used) > 0).map((row) => ({ ...row }));
+  return [pactTier, ...kept].sort((a, b) => a.level - b.level);
 }
 
 function applySlots(draft: CharacterData, derived: DerivedCombat): void {
@@ -227,10 +307,7 @@ function applySlots(draft: CharacterData, derived: DerivedCombat): void {
   const current = normalizeSlots(draft.slots);
   draft.vitals.slotsOverride = settle(draft.vitals.slotsOverride, sameSlotTotals(current, derived.slotTotals));
   if (draft.vitals.slotsOverride) return;
-  draft.slots = derived.slotTotals.map((tier) => {
-    const used = current.find((row) => row.level === tier.level)?.used ?? 0;
-    return { level: tier.level, total: tier.total, used: Math.min(Math.max(0, used), tier.total) };
-  });
+  draft.slots = applySlotTotals(current, derived.slotTotals, derived.pactSlots);
 }
 
 function applyResources(draft: CharacterData, derived: DerivedCombat): void {

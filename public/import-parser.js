@@ -91,7 +91,10 @@ function parseRoll20Sheet(rawText) {
     r = valueBefore("BACKGROUND", cur); backgroundName = r.value; cur = r.nextIndex;
     r = valueBefore("CLASS", cur); const classLevel = r.value; cur = r.nextIndex;
     r = valueBefore("SPECIES SUBCLASS", cur); const species = r.value; cur = r.nextIndex;
-    r = valueBefore("LEVEL", cur); const level = r.value; cur = r.nextIndex;
+    r = valueBefore("LEVEL", cur);
+    const parsedLevel = parseInt(r.value, 10);
+    if (Number.isFinite(parsedLevel) && parsedLevel >= 1 && parsedLevel <= 20) result.vitals.level = parsedLevel;
+    cur = r.nextIndex;
     r = valueBefore("XP", cur); cur = r.nextIndex;
 
     result.subtitle = [species, classLevel].filter(Boolean).join(" &middot; ");
