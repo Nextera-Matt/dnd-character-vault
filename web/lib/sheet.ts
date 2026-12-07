@@ -418,7 +418,7 @@ export type LevelUpSpellCard = {
 };
 
 // Attack or damage only. Anything not listed stays blank so the sheet does not invent a roll.
-const CANTRIP_ROLLS: Record<string, { attack?: boolean; damage: string }> = {
+const CANTRIP_ROLLS: Record<string, { attack?: boolean; damage: string; beams?: boolean }> = {
   "acid splash": { damage: "1d6" },
   "chill touch": { attack: true, damage: "1d10" },
   "eldritch blast": { attack: true, damage: "1d10", beams: true },
