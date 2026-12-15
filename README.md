@@ -11,7 +11,7 @@
 [![Next.js](https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](web)
 [![SQLite](https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](db.js)
 
-[Features](#-whats-on-the-table) • [Getting in](#-pull-up-a-chair) • [Run your own](#-run-your-own-copy) • [How it ships](#-how-it-ships)
+[Play on mine](#-play-on-mine) • [Host your own](#-host-your-own) • [Features](#-whats-on-the-table)
 
 </div>
 
@@ -30,16 +30,33 @@ One account holds every character you actually use. The people at your session c
                             └──▶ voice + video, right from the table
 ```
 
-## 🪑 Pull up a chair
+## 🧭 Two ways in
 
-You need **two different codes**, and they are not interchangeable.
+| | 🌐 **Play on mine** | 🏠 **Host your own** |
+|---|---|---|
+| **Where** | [dnd.matthodges.uk](https://dnd.matthodges.uk) | Your machine or your server |
+| **Setup** | None — just sign up | Node, a `.env`, and (optionally) nginx + coturn |
+| **Signup code** | Ask me for it | You choose it (`SIGNUP_CODE`) |
+| **Updates** | Ships from `main` automatically | You pull and restart |
+| **Your data** | Lives on my VPS | Lives in your `data.sqlite` |
+| **Get going** | [↓ Play on mine](#-play-on-mine) | [↓ Host your own](#-host-your-own) |
+
+Both run exactly the same app.
+
+## 🌐 Play on mine
+
+1. 🔑 **Get the signup code** — get in touch through [matthodges.uk](https://matthodges.uk) and I'll send it over.
+2. 📝 **Sign up** at [dnd.matthodges.uk](https://dnd.matthodges.uk) with a name and a password.
+3. 🏰 **Start or join a table** — click **+ New Session** to be its GM, or paste an invite code from your GM.
+
+You need **two different codes**, and they are not interchangeable:
 
 | Code | Where it comes from | What it does |
 |------|--------------------|--------------|
-| 🔑 **Signup code** | Whoever runs the server | Lets you make an account (a name and a password). One code for the whole server. It is *not* a campaign. |
+| 🔑 **Signup code** | Whoever runs the server | Lets you make an account. One code for the whole server. It is *not* a campaign. |
 | ✉️ **Invite code** | Born when someone clicks **+ New Session** in the Vault | Paste it to join that table. Nobody asks for it at signup. |
 
-You land in an empty Vault. That's the start, not a bug. Create a session and you are its GM, or join one with an invite. Joining does not make a second account. One login can sit in several campaigns, and the Vault groups your characters by session.
+You land in an empty Vault. That's the start, not a bug. Joining a session does not make a second account. One login can sit in several campaigns, and the Vault groups your characters by session.
 
 ## ✨ What's on the table
 
@@ -74,12 +91,16 @@ From a session, **Import from PDF** reads Roll20's **2024** character sheet expo
 
 ## 📏 House rules
 
-- 👥 Each player can keep up to **six characters per session**. Whoever runs the server can change that cap.
+- 👥 Each player can keep up to **six characters per session**. On your own server you can change that cap with `MAX_CHARACTERS_PER_SESSION`.
 - 🔐 Forgot a password? There's no reset link — a site admin can set a new one from the admin page.
 - 👑 A GM can make someone else a GM, hand the seat over, or remove a member. Removing someone deletes only their characters in that session.
 - 🚪 You can leave a session yourself.
 
-## 🏗️ How it fits together
+## 🏠 Host your own
+
+Everything you need is in this repo. It runs happily on a laptop for a one-off game, or on a small VPS for a long campaign.
+
+### 🏗️ How it fits together
 
 ```
    Browser (Next.js static export)
@@ -100,7 +121,7 @@ From a session, **Import from PDF** reads Roll20's **2024** character sheet expo
 
 One Node process serves everything, so live table updates are held in memory and pushed down an open SSE stream. `data.sqlite` is the whole database.
 
-## 📋 Requirements
+### 📋 Requirements
 
 ```
 ✓ Node.js 22+
@@ -108,7 +129,7 @@ One Node process serves everything, so live table updates are held in memory and
 ✓ coturn (only if you want calls to relay on a live server)
 ```
 
-## 🚀 Run your own copy
+### 🚀 Run it locally
 
 ```bash
 git clone https://github.com/Nextera-Matt/dnd-character-vault.git
@@ -124,7 +145,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 npm start
 ```
 
-Open `http://localhost:3000`, sign up with your signup code, then create a session from the Vault.
+Open `http://localhost:3000`, sign up with the signup code you just set, then create a session from the Vault and share its invite code with your players.
 
 > 🧪 Leave `TURN_SECRET`, `TURN_HOST`, and `TURN_URL` unset for local play — calls then use a public STUN server. Set `NODE_ENV=production` only on a live server; it turns on secure cookies and hides error stack traces from browsers.
 
@@ -205,7 +226,9 @@ sudo systemctl restart dnd-app
 
 </details>
 
-## 🔄 How it ships
+> 🍴 **Forking?** The `deploy` job in `.github/workflows/ci.yml` targets my VPS. Remove it, or point it at your own host and add your own `SSH_PASSWORD` secret. The test and syntax jobs work as they are.
+
+## 🔄 How the hosted copy ships
 
 [dnd.matthodges.uk](https://dnd.matthodges.uk) deploys itself from `main` through GitHub Actions.
 
