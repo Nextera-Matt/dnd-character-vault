@@ -116,28 +116,30 @@ jobs:
           mkdir -p ~/.ssh
           echo '[137.74.118.118]:2233 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILgttowDK17jTyKT11iNU09PNKptCn2WADy1AsWA+R32' >> ~/.ssh/known_hosts
 
-      - name: Install sshpass
-        run: sudo apt-get update && sudo apt-get install -y sshpass rsync
+      # Key-only SSH: the private key lives in the SSH_DEPLOY_KEY secret, and its
+      # public half is in root's authorized_keys on the VPS.
+      - name: Load the deploy key
+        env:
+          SSH_DEPLOY_KEY: ${{ secrets.SSH_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SSH_DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          echo "RSYNC_RSH=ssh -p 2233 -i $HOME/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
 
       # Server first: if it fails and rolls back, the new web build never ships.
       - name: Deploy the server files
-        env:
-          SSHPASS: ${{ secrets.SSH_PASSWORD }}
         run: |
           set -euo pipefail
-          export RSYNC_RSH="sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes"
-          sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "rm -rf /opt/dnd-app/.release && mkdir -p /opt/dnd-app/.release/scripts"
+          $RSYNC_RSH root@137.74.118.118 "rm -rf /opt/dnd-app/.release && mkdir -p /opt/dnd-app/.release/scripts"
           rsync -avz server.js db.js migrations.js table-routes.js npc-routes.js encounter-routes.js npc-data.js session-live.js character-data.js default-template.js root@137.74.118.118:/opt/dnd-app/.release/
           rsync -avz scripts/backup.js root@137.74.118.118:/opt/dnd-app/.release/scripts/
-          sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "bash -s" < scripts/deploy-server.sh
+          $RSYNC_RSH root@137.74.118.118 "bash -s" < scripts/deploy-server.sh
 
       - name: Copy the static export and sheet page
-        env:
-          SSHPASS: ${{ secrets.SSH_PASSWORD }}
         run: |
           set -euo pipefail
-          export RSYNC_RSH="sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes"
-          sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "mkdir -p /opt/dnd-app/web/out /opt/dnd-app/public"
+          $RSYNC_RSH root@137.74.118.118 "mkdir -p /opt/dnd-app/web/out /opt/dnd-app/public"
           rsync -avz --delete web/out/ root@137.74.118.118:/opt/dnd-app/web/out/
           rsync -avz public/sheet.html root@137.74.118.118:/opt/dnd-app/public/sheet.html
-          sshpass -e ssh -p 2233 -o StrictHostKeyChecking=yes root@137.74.118.118 "chown -R rocky:rocky /opt/dnd-app/web/out /opt/dnd-app/public/sheet.html && systemctl is-active dnd-app"
+          $RSYNC_RSH root@137.74.118.118 "chown -R rocky:rocky /opt/dnd-app/web/out /opt/dnd-app/public/sheet.html && systemctl is-active dnd-app"
