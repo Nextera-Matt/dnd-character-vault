@@ -226,7 +226,7 @@ sudo systemctl restart dnd-app
 
 </details>
 
-> 🍴 **Forking?** The `deploy` job in `.github/workflows/ci.yml` targets my VPS. Remove it, or point it at your own host and add your own `SSH_PASSWORD` secret. The test and syntax jobs work as they are.
+> 🍴 **Forking?** The `deploy` job in `.github/workflows/ci.yml` targets my VPS. Remove it, or point it at your own host and add your own `SSH_DEPLOY_KEY` secret (a private SSH key whose public half is on your server). The test and syntax jobs work as they are.
 
 ## 🔄 How the hosted copy ships
 
