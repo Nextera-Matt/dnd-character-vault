@@ -1,70 +1,114 @@
-# Character Vault
+<div align="center">
 
-Your sheet, your party's map, and the dice. One table.
+# 🐉 Character Vault
 
-Character Vault is a small place to play D&D together. One account holds every character you actually use. The people at your session can read a sheet. Only you can change yours.
+**Your sheet, your party's map, and the dice. One table.**
 
-Play at **[dnd.matthodges.uk](https://dnd.matthodges.uk)**.
+*A small, self-hosted place to play D&D together — character sheets, a live battle map, initiative, NPCs, voice and video, all in one browser tab.*
 
-## Pull up a chair
+[![Play now](https://img.shields.io/badge/play-dnd.matthodges.uk-b5482f?style=for-the-badge&logo=dungeonsanddragons&logoColor=white)](https://dnd.matthodges.uk)
+[![SRD 5.2.1](https://img.shields.io/badge/rules-SRD_5.2.1-8a6d3b?style=for-the-badge)](https://www.dndbeyond.com/srd)
+[![Next.js](https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](web)
+[![SQLite](https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](db.js)
 
-You need two different codes, and they are not interchangeable.
+[Features](#-whats-on-the-table) • [Getting in](#-pull-up-a-chair) • [Run your own](#-run-your-own-copy) • [How it ships](#-how-it-ships)
 
-1. **Signup code.** One code for the whole server. Whoever runs it gives you this. It only lets you make an account (a name and a password). It is not a campaign.
-2. **Invite code.** Born when someone clicks **+ New Session** in the Vault. Paste it to join that table. Nobody asks for it at signup.
+</div>
 
-You land in an empty Vault. That's the start, not a bug. Create a session and you are its GM, or join one with an invite. Joining does not make a second account.
+---
 
-One login can sit in several campaigns. The Vault groups your characters by session.
+## 🎯 What this is
 
-## What's on the table
+One account holds every character you actually use. The people at your session can read your sheet; only you can change it. The GM sees the whole table, players see their side of the screen, and everything updates live.
 
-**The sheet.** A blank one walks you through species, one of the four SRD backgrounds, and class, then ability scores — standard array, or 4d6 drop the lowest — plus the background's +2/+1 or +1 to each of its three abilities. Then species grants, class skills, languages, level 1 features, and a starting package from both the class and the background. Pick a weapon and it becomes an attack. Level up or down one level at a time, for all 12 classes in the SRD. Choices are pickers, and the note you wrote stays on that row.
-
-Edits save themselves. Older versions stick around, and putting one back can be undone.
-
-**What I Carry.** The bag, split into Weapons, Armor, and Other. Filter a long list, or fold a group shut.
-
-**The session page.** The shared list: live hit points, armor class, conditions, and the dice log.
-
-**The map.** Pins, chat, rolls, the party, initiative, and the monsters the GM brought. The GM can roll behind the screen. Players see the table, not the notes on the other side of it. The pin's owner, or the GM, can pull a pin. Cells are square. Zoom stays on the map.
-
-**The compendium.** Spells, magic items, weapons, armor, and gear from the System Reference Document 5.2.1. Spell and item mechanics stay intact. Class tables for the level guide come from the same book. Anything that isn't in the SRD — subclasses from other books, adventure lore — you write in your own words on the sheet.
-
-**Voice and video.** Call from the table. For a game on this hosted copy, the call stays with the app.
-
-## Two ways it can look
-
-**Table** is the default. **Vellum** is the other mood.
-
-The sheet has its own switch: **Chronicle** (book pages) and **At the table** (large HP, slots, attacks, and dice). Motion eases off when your system asks for less of it.
-
-## Bring a character with you
-
-From a session, **Import from PDF** reads Roll20's 2024 character sheet export. The file is read in your browser. Only the parsed sheet is sent.
-
-D&D Beyond, scans, homebrew layouts, and Roll20's 2014 template will not parse cleanly. Even on a sheet that works, spellcasting details, the long possessions table, and coins that aren't gold stay behind. Add those by hand. You'll get a warning if spellcasting was detected and skipped.
-
-## House rules
-
-- Each player can keep up to six characters in one session. The person running the server can change that cap.
-- Forgot a password? There is no reset link. A site admin can set a new one from the admin page.
-- A GM can make someone else a GM, hand the seat over, or remove a member. Removing someone deletes only their characters in that session.
-- You can leave a session yourself.
-
-## The books on the shelf
-
-This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at [dndbeyond.com/srd](https://www.dndbeyond.com/srd). The SRD 5.2.1 is licensed under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/legalcode).
-
-Rebuild the compendium JSON from [your5e/5e-srd-markdown](https://github.com/your5e/5e-srd-markdown):
-
-```bash
-node scripts/build-srd-data.js <path-to-cloned-repo>
+```
+  GM ─────┐
+          │      ┌─ map + scenes ─── initiative ─── NPCs (GM only)
+  you ────┼─────▶│  dice log ─────── chat ───────── music
+          │      └─ every sheet (each player edits only their own)
+  party ──┘                 │
+                            └──▶ voice + video, right from the table
 ```
 
-That writes `srd-spells.json`, `srd-items.json`, `srd-equipment.json`, and `srd-classes.json` into `public/data/` and `web/public/data/`.
+## 🪑 Pull up a chair
 
-## Run your own copy
+You need **two different codes**, and they are not interchangeable.
+
+| Code | Where it comes from | What it does |
+|------|--------------------|--------------|
+| 🔑 **Signup code** | Whoever runs the server | Lets you make an account (a name and a password). One code for the whole server. It is *not* a campaign. |
+| ✉️ **Invite code** | Born when someone clicks **+ New Session** in the Vault | Paste it to join that table. Nobody asks for it at signup. |
+
+You land in an empty Vault. That's the start, not a bug. Create a session and you are its GM, or join one with an invite. Joining does not make a second account. One login can sit in several campaigns, and the Vault groups your characters by session.
+
+## ✨ What's on the table
+
+- 📜 **The sheet** — a guided build: species, one of the four SRD backgrounds, class, then ability scores (standard array, or 4d6 drop the lowest) plus the background's +2/+1 or +1 to each of its three. Species grants, class skills, languages, level 1 features, and starting gear from both class and background follow. Pick a weapon and it becomes an attack. Level up or down one step at a time for all 12 SRD classes.
+- 💾 **Autosave with history** — edits save themselves, older versions stick around, and restoring one can be undone.
+- 🎒 **What I Carry** — the bag, split into Weapons, Armor, and Other. Filter a long list or fold a group shut.
+- ❤️ **The session page** — the shared list: live hit points, armor class, conditions, and the dice log.
+- 🗺️ **The map** — square-grid scenes with tokens, pins, chat, rolls, and the party. The pin's owner or the GM can pull a pin, and zoom stays on the map.
+- ⚔️ **Initiative** — one running encounter per session, highest roll first. Players never see entries for tokens on the GM layer.
+- 👹 **NPCs behind the screen** — GM-only stat blocks, seeded from 300+ SRD monsters. Players only see a token's name and a rough sense of how hurt it is.
+- 🎲 **Rolls behind the screen** — the GM can roll in secret. Players see the table, not the notes on the other side of it.
+- 📚 **The compendium** — spells, magic items, weapons, armor, gear, and the class tables behind the level guide, all from SRD 5.2.1 with mechanics intact.
+- 📞 **Voice and video** — call from the table, with background **blur** or **hide** run in the browser. On the hosted copy the call stays with the app.
+- 🎵 **Table music** — the GM can play scene loops (tavern, dungeon, battle…) and an orchestral pack into the call, or their own files.
+
+> 💡 Anything that isn't in the SRD — subclasses from other books, adventure lore — goes on the sheet in your own words.
+
+## 🎨 Two ways it can look
+
+| | |
+|---|---|
+| 🌑 **Table** | The default. |
+| 📖 **Vellum** | The other mood — parchment and drifting dust. |
+
+The sheet has its own switch too: **Chronicle** (book pages) and **At the table** (big HP, slots, attacks, and dice). Motion eases off when your system asks for less of it.
+
+## 📥 Bring a character with you
+
+From a session, **Import from PDF** reads Roll20's **2024** character sheet export. The file is read in your browser — only the parsed sheet is sent.
+
+> ⚠️ D&D Beyond, scans, homebrew layouts, and Roll20's 2014 template will not parse cleanly. Even on a sheet that works, spellcasting details, the long possessions table, and coins that aren't gold stay behind — add those by hand. You'll get a warning if spellcasting was detected and skipped.
+
+## 📏 House rules
+
+- 👥 Each player can keep up to **six characters per session**. Whoever runs the server can change that cap.
+- 🔐 Forgot a password? There's no reset link — a site admin can set a new one from the admin page.
+- 👑 A GM can make someone else a GM, hand the seat over, or remove a member. Removing someone deletes only their characters in that session.
+- 🚪 You can leave a session yourself.
+
+## 🏗️ How it fits together
+
+```
+   Browser (Next.js static export)
+        │                 │                     │
+        │ REST /api       │ Server-Sent Events  │ WebRTC
+        ▼                 ▼                     ▼
+   ┌─────────────────────────────┐        ┌───────────┐
+   │  Express                    │        │  coturn   │
+   │  ├─ accounts + sessions     │        │  (TURN    │
+   │  ├─ sheets + history        │        │   relay)  │
+   │  ├─ table, tokens, uploads  │        └───────────┘
+   │  ├─ NPCs + initiative       │
+   │  └─ live push to the table  │
+   └──────────────┬──────────────┘
+                  ▼
+           SQLite (data.sqlite)
+```
+
+One Node process serves everything, so live table updates are held in memory and pushed down an open SSE stream. `data.sqlite` is the whole database.
+
+## 📋 Requirements
+
+```
+✓ Node.js 22+
+✓ A signup code and session secret in .env
+✓ coturn (only if you want calls to relay on a live server)
+```
+
+## 🚀 Run your own copy
 
 ```bash
 git clone https://github.com/Nextera-Matt/dnd-character-vault.git
@@ -80,11 +124,11 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 npm start
 ```
 
-Open `http://localhost:3000`. Sign up with your signup code, then create a session from the Vault.
+Open `http://localhost:3000`, sign up with your signup code, then create a session from the Vault.
 
-Leave `TURN_SECRET`, `TURN_HOST`, and `TURN_URL` unset for local play. Calls then use a public STUN server. Set `NODE_ENV=production` only on a live server. That turns on secure cookies and hides error stack traces from browsers.
+> 🧪 Leave `TURN_SECRET`, `TURN_HOST`, and `TURN_URL` unset for local play — calls then use a public STUN server. Set `NODE_ENV=production` only on a live server; it turns on secure cookies and hides error stack traces from browsers.
 
-The vault, sheet, compendium, session, and table pages live in `web/` and talk to the same API. After `npm run build:web`, Express serves that export from `web/out`. If `web/out` is missing, the older pages in `public/` still work.
+**The new UI.** The vault, sheet, compendium, session, and table pages live in `web/` and talk to the same API. After `npm run build:web`, Express serves that export from `web/out`. If `web/out` is missing, the older pages in `public/` still work.
 
 ```bash
 cd web && npm install
@@ -92,15 +136,23 @@ cd .. && npm run build:web
 npm start
 ```
 
-While designing, run the API and the Next app together. Next listens on port 3001 and proxies `/api` to Express on 3000.
+**While designing,** run the API and the Next app together. Next listens on 3001 and proxies `/api` to Express on 3000.
 
 ```bash
 npm start          # terminal 1
 npm run dev:web    # terminal 2 — http://localhost:3001
 ```
 
+**Tests.**
+
+```bash
+npm test
+```
+
 <details>
-<summary>Putting it on a server</summary>
+<summary>🖥️ <b>Putting it on a server</b></summary>
+
+<br>
 
 The app listens on `PORT` (default 3000).
 
@@ -112,7 +164,7 @@ cp .env.example .env
 nano .env   # SIGNUP_CODE, SESSION_SECRET, NODE_ENV=production; MAX_CHARACTERS_PER_SESSION if you want a different cap
 ```
 
-`npm install` includes `busboy`, which map upload and calls need. Copy a current `server.js`, `db.js`, and `table-routes.js` with the rest of the app. The call buttons have nothing to talk to without those files.
+`npm install` includes `busboy`, which map upload and calls need.
 
 **Run it as a service.** Match `User=` in `dnd-app.service` to whoever should own the process. That user must be able to create `data.sqlite`.
 
@@ -134,7 +186,7 @@ sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d dnd.matthodges.uk
 ```
 
-**Calls.** Voice and video stay on the France VPS with the app. Do not put coturn on the Canada dedicated server. Relay latency from Beauharnois makes a laggy phone call for players in the UK.
+**Calls.** Voice and video stay on the France VPS with the app. Do not put coturn on the Canada dedicated server — relay latency from Beauharnois makes a laggy phone call for players in the UK.
 
 ```bash
 sudo apt install coturn
@@ -149,19 +201,91 @@ In `.env`, set `TURN_SECRET` to that same `static-auth-secret`, and `TURN_HOST` 
 sudo systemctl restart dnd-app
 ```
 
-**Backups.** `data.sqlite` is the whole database. Include it in the backup that already covers `/root/backups/`.
-
-**This hosted copy.** [dnd.matthodges.uk](https://dnd.matthodges.uk) updates from `main`: the Next export (`web/out`) and `public/sheet.html` are copied to `/opt/dnd-app`, then `dnd-app` restarts. That update does not include `server.js`, `db.js`, or `table-routes.js`. Voice and video controls are on the site; a call needs those files and `busboy` on the VPS. GitHub Actions runs `npm test` on push and pull request.
-
-```
-server.js               Express app: account, session, and character routes
-table-routes.js         Table, map upload, and call routes
-db.js                   SQLite schema
-default-template.js     Blank sheet used for new characters
-character-data.js       Shared character parsing
-seed-caelric.js         One-off: node seed-caelric.js <userId> <sessionId>
-web/                    Next.js UI
-public/                 Fallback static UI and SRD JSON until web/out exists
-```
+**Backups.** `data.sqlite` is the whole database. `scripts/backup.js` takes a live-safe copy into `/root/backups/dnd-app` and keeps 14 days — see `scripts/backup-cron-setup.md` to schedule it. For one-off database jobs, see [ADMIN.md](ADMIN.md).
 
 </details>
+
+## 🔄 How it ships
+
+[dnd.matthodges.uk](https://dnd.matthodges.uk) deploys itself from `main` through GitHub Actions.
+
+```
+push / pull request
+     │
+     ├─▶ 15 test suites (API, sheet, level up, combat, NPCs…) ─┐
+     └─▶ syntax checks on the server files ────────────────────┤
+                                                               ▼
+                                              main only: build the Next export
+                                                               │
+                                                               ▼
+                         copy server files to the VPS ──▶ back up the database
+                                                               │
+                                                               ▼
+                                   swap files in, restart, check the app answers
+                                         │                      │
+                                       fails                   ok
+                                         ▼                      ▼
+                               roll back to the old files   copy web/out + sheet page
+```
+
+The server goes first: if it fails and rolls back, the new web build never ships.
+
+## 🗂️ Structure
+
+```
+.
+├── server.js               # Express app: account, session, and character routes
+├── table-routes.js         # Table, map upload, and call routes
+├── encounter-routes.js     # Initiative tracker
+├── npc-routes.js           # GM-only NPC stat blocks
+├── session-live.js         # Server-Sent Events push to the table
+├── db.js, migrations.js    # SQLite schema and additive migrations
+├── default-template.js     # Blank sheet used for new characters
+├── character-data.js       # Shared character parsing
+├── seed-caelric.js         # One-off: node seed-caelric.js <userId> <sessionId>
+├── scripts/                # SRD data build, backups, server deploy
+├── tests/                  # node:test suites run by CI
+├── web/                    # Next.js UI (static export)
+└── public/                 # Fallback static UI and SRD JSON until web/out exists
+```
+
+## 🛠️ Stack
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" />
+  <img src="https://img.shields.io/badge/Express-000000?style=for-the-badge&logo=express&logoColor=white" />
+  <img src="https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white" />
+  <img src="https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" />
+  <img src="https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" />
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" />
+  <img src="https://img.shields.io/badge/Framer_Motion-0055FF?style=for-the-badge&logo=framer&logoColor=white" />
+  <img src="https://img.shields.io/badge/WebRTC-333333?style=for-the-badge&logo=webrtc&logoColor=white" />
+  <img src="https://img.shields.io/badge/MediaPipe-0097A7?style=for-the-badge&logo=mediapipe&logoColor=white" />
+  <img src="https://img.shields.io/badge/nginx-009639?style=for-the-badge&logo=nginx&logoColor=white" />
+  <img src="https://img.shields.io/badge/GitHub_Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white" />
+</p>
+
+## 📚 The books on the shelf
+
+This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at [dndbeyond.com/srd](https://www.dndbeyond.com/srd). The SRD 5.2.1 is licensed under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/legalcode).
+
+Rebuild the compendium JSON from [your5e/5e-srd-markdown](https://github.com/your5e/5e-srd-markdown):
+
+```bash
+node scripts/build-srd-data.js <path-to-cloned-repo>
+```
+
+That writes `srd-spells.json`, `srd-items.json`, `srd-equipment.json`, and `srd-classes.json` into `public/data/` and `web/public/data/`.
+
+🎵 **Music.** Orchestral tracks by [Of Far Different Nature](https://fardifferent.carrd.co/), licensed CC BY 4.0. Scene loops are CC0 from OpenGameArt. Full credits in [`web/public/music/CREDITS.txt`](web/public/music/CREDITS.txt).
+
+---
+
+<div align="center">
+
+**Made by [Matt Hodges](https://matthodges.uk)** · [Play](https://dnd.matthodges.uk) · [GitHub](https://github.com/Nextera-Matt)
+
+*Roll for initiative.* 🎲
+
+</div>
