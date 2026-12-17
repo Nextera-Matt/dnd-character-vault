@@ -48,11 +48,11 @@ export function useTheme() {
   return useContext(ThemeContext);
 }
 
-export function ThemeSwitcher() {
+export function ThemeSwitcher({ className = "" }: { className?: string }) {
   const { theme, setTheme } = useTheme();
   return (
     <select
-      className="theme-switch"
+      className={`theme-switch ${className}`}
       value={theme}
       onChange={(e) => setTheme(e.target.value as ThemeId)}
       aria-label="Theme"

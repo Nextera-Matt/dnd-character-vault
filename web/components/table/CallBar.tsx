@@ -1,7 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Menu } from "@/components/Menu";
 import { ApiError, api } from "@/lib/api";
+import {
+  CALL_AUDIO_KEY as AUDIO_KEY,
+  CALL_CAMERA_BG_KEY as CAMERA_BG_KEY,
+  CALL_MIRROR_KEY as MIRROR_KEY,
+  CALL_MUSIC_VOLUME_KEY as MUSIC_VOLUME_KEY,
+  CALL_QUALITY_KEY as QUALITY_KEY,
+  CALL_VIDEO_KEY as VIDEO_KEY,
+  readCallQuality,
+  readMusicVolume,
+  type CallQuality as Quality,
+} from "@/lib/call-prefs";
 import { readCameraBackground, startCameraBackground, stopCameraBackground, type CameraBackground } from "@/components/table/cameraBackground";
 import { MUSIC_CREDIT, MUSIC_TRACKS, type MusicGroup } from "@/components/table/musicCatalog";
 import { useLocalMusic } from "@/components/table/useLocalMusic";
@@ -21,8 +33,6 @@ type Signal = {
   candidate?: RTCIceCandidateInit;
 };
 
-type Quality = "low" | "balanced" | "high";
-
 type Props = {
   sessionId: string;
   meId: number;
@@ -30,12 +40,6 @@ type Props = {
   children?: ReactNode;
 };
 
-const QUALITY_KEY = "dnd-call-quality";
-const AUDIO_KEY = "dnd-call-audio";
-const VIDEO_KEY = "dnd-call-video";
-const MIRROR_KEY = "dnd-call-mirror";
-const CAMERA_BG_KEY = "dnd-call-camera-bg";
-const MUSIC_VOLUME_KEY = "dnd-call-music";
 const MUSIC_BITRATE = 128_000;
 
 const PRESETS: Record<Quality, { width: number; height: number; frameRate: number; maxBitrate: number; audioBitrate: number }> = {
@@ -107,21 +111,14 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
   musicVolumeRef.current = musicVolume;
 
   useEffect(() => {
-    const storedQuality = localStorage.getItem(QUALITY_KEY);
-    if (storedQuality === "low" || storedQuality === "balanced" || storedQuality === "high") {
-      setQuality(storedQuality);
-    }
+    setQuality(readCallQuality(localStorage.getItem(QUALITY_KEY)));
     setAudioId(localStorage.getItem(AUDIO_KEY) || "");
     setVideoId(localStorage.getItem(VIDEO_KEY) || "");
     setMirror(localStorage.getItem(MIRROR_KEY) !== "0");
     const storedBg = readCameraBackground(localStorage.getItem(CAMERA_BG_KEY));
     cameraBgRef.current = storedBg;
     setCameraBg(storedBg);
-    const storedMusic = localStorage.getItem(MUSIC_VOLUME_KEY);
-    if (storedMusic !== null) {
-      const value = Number(storedMusic);
-      if (Number.isFinite(value)) setMusicVolume(Math.min(1, Math.max(0, value)));
-    }
+    setMusicVolume(readMusicVolume(localStorage.getItem(MUSIC_VOLUME_KEY)));
   }, []);
 
   function playRemote(userId: number, stream: MediaStream) {
@@ -917,14 +914,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
               <option value="high">High</option>
             </select>
           </label>
-          <details
-            className="relative"
-            onToggle={(event) => {
-              if (event.currentTarget.open) void listDevices();
-            }}
-          >
-            <summary className="btn">Devices</summary>
-            <div className="menu-panel w-72">
+          <Menu label="Devices" panelClassName="w-72" onOpen={() => void listDevices()}>
               <label className="block px-1 text-sm">
                 Microphone
                 <select className="theme-switch mt-1 w-full" value={audioId} onChange={(event) => void chooseMic(event.target.value)}>
@@ -972,14 +962,11 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
                 />
                 Mirror my camera
               </label>
-            </div>
-          </details>
+          </Menu>
           {joined ? (
             <>
               {isGm ? (
-                <details className="relative">
-                  <summary className="btn">{music.title && !music.paused ? "Music on" : "Music"}</summary>
-                  <div className="menu-panel w-80">
+                <Menu label={music.title && !music.paused ? "Music on" : "Music"} panelClassName="w-80">
                     <label className="block px-1 text-sm">
                       Track
                       <select
@@ -1059,8 +1046,7 @@ export function CallBar({ sessionId, meId, isGm = false, children }: Props) {
                     )}
                     <p className="px-1 text-sm text-[var(--ink-dim)]">{MUSIC_CREDIT}</p>
                     <p className="px-1 text-sm text-[var(--ink-dim)]">Your volume is only for you. Headphones keep it out of the microphone.</p>
-                  </div>
-                </details>
+                </Menu>
               ) : null}
               {hearingMusic ? (
                 <label className="flex items-center gap-2 text-sm text-[var(--ink-dim)]">

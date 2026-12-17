@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ThemeSwitcher } from "@/components/ThemeProvider";
+import { Menu } from "@/components/Menu";
 import { api } from "@/lib/api";
 
 type Props = {
@@ -21,7 +21,8 @@ export function TopBar({ name, isSiteAdmin, backHref, backLabel }: Props) {
   }
 
   return (
-    <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] bg-[var(--bg)] px-4 py-2">
+    // z-40 sits above the call bar (z-20), so an open menu paints over it.
+    <header className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] bg-[var(--bg)] px-4 py-2">
       <Link href="/vault/" className="font-semibold tracking-tight">
         Character Vault
       </Link>
@@ -31,31 +32,27 @@ export function TopBar({ name, isSiteAdmin, backHref, backLabel }: Props) {
             {backLabel || "Back"}
           </Link>
         ) : null}
-        <details className="relative">
-          <summary className="btn cursor-pointer list-none">Reference</summary>
-          <div className="menu-panel">
-            <Link href="/compendium/" className="btn">
-              Compendium
+        <Menu label="Reference">
+          <Link href="/compendium/" className="btn">
+            Compendium
+          </Link>
+          <Link href="/glossary/" className="btn">
+            Glossary
+          </Link>
+        </Menu>
+        <Menu label={name || "Account"}>
+          <Link href="/account/" className="btn">
+            Account
+          </Link>
+          {isSiteAdmin ? (
+            <Link href="/admin/" className="btn">
+              Site admin
             </Link>
-            <Link href="/glossary/" className="btn">
-              Glossary
-            </Link>
-          </div>
-        </details>
-        <details className="relative">
-          <summary className="btn cursor-pointer list-none">{name || "Account"}</summary>
-          <div className="menu-panel">
-            <ThemeSwitcher />
-            {isSiteAdmin ? (
-              <Link href="/admin/" className="btn">
-                Site admin
-              </Link>
-            ) : null}
-            <button type="button" className="btn" onClick={() => void logout()}>
-              Sign out
-            </button>
-          </div>
-        </details>
+          ) : null}
+          <button type="button" className="btn" onClick={() => void logout()}>
+            Sign out
+          </button>
+        </Menu>
       </div>
     </header>
   );

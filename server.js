@@ -319,6 +319,45 @@ app.get('/api/me', requireAuth, (req, res) => {
   res.json({ user: { id: req.user.id, displayName: req.user.display_name, isSiteAdmin: isSiteAdmin(req.user) } });
 });
 
+app.patch('/api/me', requireAuth, (req, res) => {
+  const { displayName } = req.body || {};
+  const name = (displayName || '').trim().slice(0, 40);
+  if (!name) return res.status(400).json({ error: 'Choose a display name.' });
+  const existing = db.prepare('SELECT id FROM users WHERE display_name = ? AND id != ?').get(name, req.user.id);
+  if (existing) return res.status(409).json({ error: 'That name is already taken.' });
+  try {
+    const info = db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(name, req.user.id);
+    if (info.changes === 0) return res.status(401).json({ error: 'Session no longer valid.' });
+  } catch (err) {
+    if (err && err.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      return res.status(409).json({ error: 'That name is already taken.' });
+    }
+    console.error('Could not update display name', err && err.code);
+    return res.status(500).json({ error: 'Could not update your name.' });
+  }
+  res.json({ user: { id: req.user.id, displayName: name, isSiteAdmin: isSiteAdmin(req.user) } });
+});
+
+// A wrong current password counts toward the auth limiter. The new hash
+// bumps session_generation so other browsers are signed out, then this
+// cookie is moved forward so the browser that just changed it stays in.
+app.post('/api/me/password', requireAuth, authLimiter, (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+    return res.status(400).json({ error: 'Current and new password required.' });
+  }
+  if (newPassword.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  const user = db.prepare('SELECT password_hash, session_generation FROM users WHERE id = ?').get(req.user.id);
+  if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
+    return res.status(400).json({ error: 'Current password is wrong.' });
+  }
+  const hash = bcrypt.hashSync(newPassword, 10);
+  const info = db.prepare('UPDATE users SET password_hash = ?, session_generation = session_generation + 1 WHERE id = ?').run(hash, req.user.id);
+  if (info.changes === 0) return res.status(401).json({ error: 'Session no longer valid.' });
+  req.session.generation = Number(user.session_generation) + 1;
+  res.json({ ok: true });
+});
+
 // ---------- Site Admin (role-based — see the "role" column on users) ----------
 
 app.get('/api/admin/overview', requireAuth, requireSiteAdmin, (req, res) => {
