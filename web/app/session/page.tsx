@@ -7,6 +7,7 @@ import { Suspense } from "react";
 import { MotionPage, Rise, Stagger, TiltCard } from "@/components/Motion";
 import { TopBar } from "@/components/TopBar";
 import { ApiError, api, utcStamp } from "@/lib/api";
+import { refetchOnReconnect } from "@/lib/sse";
 import { sendCombatEdit, type CombatResult } from "@/lib/combat";
 import type { MeUser, SessionCharacter, SessionDetail, SessionMember, SessionRole, SessionRoll } from "@/lib/types";
 
@@ -96,6 +97,9 @@ function SessionInner() {
   useEffect(() => {
     if (!sessionId) return;
     const source = new EventSource(`/api/sessions/${sessionId}/events`);
+    refetchOnReconnect(source, () => {
+      void load();
+    });
 
     function onRoll(ev: Event) {
       let message: { roll?: SessionRoll };

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, utcStamp } from "@/lib/api";
+import { refetchOnReconnect } from "@/lib/sse";
 import { isRollCommand, rollFormula } from "@/lib/dice";
 import type { SessionRoll } from "@/lib/types";
 
@@ -38,26 +39,27 @@ export function TableLog({
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      api<{ messages: ChatMessage[] }>(`/api/sessions/${sessionId}/messages`),
-      api<{ rolls: SessionRoll[] }>(`/api/sessions/${sessionId}/rolls`),
-    ])
-      .then(([chat, log]) => {
-        if (cancelled) return;
-        setMessages(chat.messages || []);
-        setRolls([...(log.rolls || [])].reverse());
-      })
-      .catch((err: unknown) => {
-        console.error("Could not load the table log", err);
-        if (!cancelled) setError(err instanceof ApiError ? err.message : "Could not load the log.");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sessionId]);
+    function loadLog() {
+      return Promise.all([
+        api<{ messages: ChatMessage[] }>(`/api/sessions/${sessionId}/messages`),
+        api<{ rolls: SessionRoll[] }>(`/api/sessions/${sessionId}/rolls`),
+      ])
+        .then(([chat, log]) => {
+          if (cancelled) return;
+          setMessages(chat.messages || []);
+          setRolls([...(log.rolls || [])].reverse());
+        })
+        .catch((err: unknown) => {
+          console.error("Could not load the table log", err);
+          if (!cancelled) setError(err instanceof ApiError ? err.message : "Could not load the log.");
+        });
+    }
+    void loadLog();
 
-  useEffect(() => {
     const source = new EventSource(`/api/sessions/${sessionId}/events`);
+    refetchOnReconnect(source, () => {
+      void loadLog();
+    });
     source.addEventListener("chat", (ev) => {
       const message = readEvent(ev)?.message as ChatMessage | undefined;
       if (!message || typeof message.id !== "number") return;
@@ -93,7 +95,10 @@ export function TableLog({
       setRolls([]);
       setUnseen((prev) => ({ ...prev, rolls: 0 }));
     });
-    return () => source.close();
+    return () => {
+      cancelled = true;
+      source.close();
+    };
   }, [sessionId]);
 
   useEffect(() => {

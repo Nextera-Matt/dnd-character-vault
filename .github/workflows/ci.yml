@@ -85,6 +85,9 @@ jobs:
       - name: session-live.js
         run: node -c session-live.js
 
+      - name: live-bus.js and call-rooms.js
+        run: node -c live-bus.js && node -c call-rooms.js
+
       - name: table-routes.js
         run: node -c table-routes.js
 
@@ -132,7 +135,7 @@ jobs:
         run: |
           set -euo pipefail
           $RSYNC_RSH root@137.74.118.118 "rm -rf /opt/dnd-app/.release && mkdir -p /opt/dnd-app/.release/scripts"
-          rsync -avz server.js db.js migrations.js table-routes.js npc-routes.js encounter-routes.js npc-data.js session-live.js character-data.js default-template.js root@137.74.118.118:/opt/dnd-app/.release/
+          rsync -avz server.js db.js migrations.js table-routes.js npc-routes.js encounter-routes.js npc-data.js session-live.js live-bus.js call-rooms.js character-data.js default-template.js root@137.74.118.118:/opt/dnd-app/.release/
           rsync -avz scripts/backup.js root@137.74.118.118:/opt/dnd-app/.release/scripts/
           $RSYNC_RSH root@137.74.118.118 "bash -s" < scripts/deploy-server.sh
 

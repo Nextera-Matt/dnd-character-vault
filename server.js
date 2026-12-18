@@ -1,4 +1,5 @@
 require('dotenv').config();
+const { monitorEventLoopDelay } = require('perf_hooks');
 const express = require('express');
 const cookieSession = require('cookie-session');
 const bcrypt = require('bcryptjs');
@@ -9,7 +10,8 @@ const path = require('path');
 const db = require('./db');
 const defaultTemplate = require('./default-template');
 const { mergeCharacterData, applyCombatEdit, spellFreeUses, parseStoredCharacter, plainText, CONDITIONS_MAX } = require('./character-data');
-const { subscribe, publish, disconnect } = require('./session-live');
+const { subscribe, publish, disconnect, subscriberCount, writeLocal } = require('./session-live');
+const { start: startLiveBus } = require('./live-bus');
 const { registerTableRoutes, removeCallPeer } = require('./table-routes');
 const { registerNpcRoutes } = require('./npc-routes');
 const { registerEncounterRoutes } = require('./encounter-routes');
@@ -252,7 +254,7 @@ function boundedInt(value, min, max) {
 // account, a session's own invite code controls which specific campaign(s)
 // they can see — entered from inside the Vault, never at signup.
 
-app.post('/api/signup', authLimiter, (req, res) => {
+app.post('/api/signup', authLimiter, async (req, res) => {
   const { signupCode, displayName, password } = req.body || {};
   if (!signupCode || signupCode.trim() !== SIGNUP_CODE.trim()) {
     return res.status(403).json({ error: 'Invalid signup code.' });
@@ -266,8 +268,17 @@ app.post('/api/signup', authLimiter, (req, res) => {
     return res.status(409).json({ error: 'That name is already taken — pick another, or sign in instead if it\'s you.' });
   }
 
-  const hash = bcrypt.hashSync(password, 10);
-  const info = db.prepare('INSERT INTO users (display_name, password_hash) VALUES (?, ?)').run(name, hash);
+  const hash = await bcrypt.hash(password, 10);
+  let info;
+  try {
+    info = db.prepare('INSERT INTO users (display_name, password_hash) VALUES (?, ?)').run(name, hash);
+  } catch (err) {
+    if (err && err.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      return res.status(409).json({ error: 'That name is already taken — pick another, or sign in instead if it\'s you.' });
+    }
+    console.error('Could not create account', err && err.code);
+    return res.status(500).json({ error: 'Could not create the account.' });
+  }
 
   // The very first account ever created on this server becomes site admin
   // automatically. Safe in a way name-matching wasn't: id=1 can only ever
@@ -284,11 +295,11 @@ app.post('/api/signup', authLimiter, (req, res) => {
   res.json({ user: { id: info.lastInsertRowid, displayName: name } });
 });
 
-app.post('/api/login', authLimiter, (req, res) => {
+app.post('/api/login', authLimiter, async (req, res) => {
   const { displayName, password } = req.body || {};
   if (!displayName || !password) return res.status(400).json({ error: 'Name and password required.' });
   const user = db.prepare('SELECT * FROM users WHERE display_name = ?').get(displayName.trim());
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+  if (!user || !(await bcrypt.compare(password, user.password_hash))) {
     return res.status(401).json({ error: 'That name and password combination wasn\'t recognized.' });
   }
   req.session.userId = user.id;
@@ -341,17 +352,17 @@ app.patch('/api/me', requireAuth, (req, res) => {
 // A wrong current password counts toward the auth limiter. The new hash
 // bumps session_generation so other browsers are signed out, then this
 // cookie is moved forward so the browser that just changed it stays in.
-app.post('/api/me/password', requireAuth, authLimiter, (req, res) => {
+app.post('/api/me/password', requireAuth, authLimiter, async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
   if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
     return res.status(400).json({ error: 'Current and new password required.' });
   }
   if (newPassword.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
   const user = db.prepare('SELECT password_hash, session_generation FROM users WHERE id = ?').get(req.user.id);
-  if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
+  if (!user || !(await bcrypt.compare(currentPassword, user.password_hash))) {
     return res.status(400).json({ error: 'Current password is wrong.' });
   }
-  const hash = bcrypt.hashSync(newPassword, 10);
+  const hash = await bcrypt.hash(newPassword, 10);
   const info = db.prepare('UPDATE users SET password_hash = ?, session_generation = session_generation + 1 WHERE id = ?').run(hash, req.user.id);
   if (info.changes === 0) return res.status(401).json({ error: 'Session no longer valid.' });
   req.session.generation = Number(user.session_generation) + 1;
@@ -395,7 +406,7 @@ app.post('/api/admin/users/:id/demote', requireAuth, requireSiteAdmin, (req, res
   res.json({ ok: true });
 });
 
-app.delete('/api/admin/users/:id', requireAuth, requireSiteAdmin, (req, res) => {
+app.delete('/api/admin/users/:id', requireAuth, requireSiteAdmin, async (req, res) => {
   const targetId = Number(req.params.id);
   if (targetId === req.user.id) return res.status(400).json({ error: "You can't delete your own account from here." });
   const target = db.prepare('SELECT role FROM users WHERE id = ?').get(targetId);
@@ -405,21 +416,21 @@ app.delete('/api/admin/users/:id', requireAuth, requireSiteAdmin, (req, res) => 
     if (adminCount <= 1) return res.status(400).json({ error: "Can't delete the last site admin — promote someone else first." });
   }
   const memberships = db.prepare('SELECT session_id FROM session_members WHERE user_id = ?').all(targetId);
-  memberships.forEach((membership) => {
+  for (const membership of memberships) {
     disconnect(membership.session_id, targetId);
-    removeCallPeer(membership.session_id, targetId, publish);
-  });
+    await removeCallPeer(membership.session_id, targetId, publish);
+  }
   const info = db.prepare('DELETE FROM users WHERE id = ?').run(targetId);
   if (info.changes === 0) return res.status(404).json({ error: 'User not found.' });
   res.json({ ok: true });
 });
 
-app.post('/api/admin/users/:id/reset-password', requireAuth, requireSiteAdmin, (req, res) => {
+app.post('/api/admin/users/:id/reset-password', requireAuth, requireSiteAdmin, async (req, res) => {
   const { newPassword } = req.body || {};
   if (!newPassword || newPassword.length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters.' });
   const user = db.prepare('SELECT id FROM users WHERE id = ?').get(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found.' });
-  const hash = bcrypt.hashSync(newPassword, 10);
+  const hash = await bcrypt.hash(newPassword, 10);
   db.prepare('UPDATE users SET password_hash = ?, session_generation = session_generation + 1 WHERE id = ?').run(hash, user.id);
   res.json({ ok: true });
 });
@@ -523,7 +534,7 @@ app.post('/api/sessions/:id/regenerate-code', requireAuth, (req, res) => {
   res.json({ inviteCode });
 });
 
-app.delete('/api/sessions/:id/members/:userId', requireAuth, (req, res) => {
+app.delete('/api/sessions/:id/members/:userId', requireAuth, async (req, res) => {
   const s = gmSession(req, res);
   if (!s) return;
   const targetId = Number(req.params.userId);
@@ -535,7 +546,7 @@ app.delete('/api/sessions/:id/members/:userId', requireAuth, (req, res) => {
     db.prepare('DELETE FROM session_members WHERE session_id = ? AND user_id = ?').run(s.id, targetId);
   })();
   disconnect(s.id, targetId);
-  removeCallPeer(s.id, targetId, publish);
+  await removeCallPeer(s.id, targetId, publish);
   removedCharacters.forEach((c) => publishCharacterRemoved(s.id, c.id));
   publishMembersChanged(s.id);
   res.json({ ok: true });
@@ -574,7 +585,7 @@ app.post('/api/sessions/:id/transfer', requireAuth, (req, res) => {
 });
 
 // Characters stay with their owner and reappear if they rejoin with the invite code.
-app.post('/api/sessions/:id/leave', requireAuth, (req, res) => {
+app.post('/api/sessions/:id/leave', requireAuth, async (req, res) => {
   const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(req.params.id);
   if (!s || !isMember(s.id, req.user.id)) return res.status(404).json({ error: 'Session not found.' });
   if (isSessionAdmin(s.id, req.user.id) && sessionGmIds(s.id).length <= 1) {
@@ -583,7 +594,7 @@ app.post('/api/sessions/:id/leave', requireAuth, (req, res) => {
   const hidden = db.prepare('SELECT id FROM characters WHERE session_id = ? AND user_id = ?').all(s.id, req.user.id);
   db.prepare('DELETE FROM session_members WHERE session_id = ? AND user_id = ?').run(s.id, req.user.id);
   disconnect(s.id, req.user.id);
-  removeCallPeer(s.id, req.user.id, publish);
+  await removeCallPeer(s.id, req.user.id, publish);
   hidden.forEach((c) => publishCharacterRemoved(s.id, c.id));
   publishMembersChanged(s.id);
   res.json({ ok: true });
@@ -1110,6 +1121,28 @@ if (fs.existsSync(nextOut)) {
 }
 app.use(express.static(path.join(__dirname, 'public')));
 
-app.listen(PORT, () => {
-  console.log(`dnd-app listening on http://localhost:${PORT}`);
+function startProcessLog() {
+  const loopDelay = monitorEventLoopDelay({ resolution: 10 });
+  loopDelay.enable();
+  const timer = setInterval(() => {
+    const delayMs = (loopDelay.mean / 1e6).toFixed(1);
+    console.log(`process sseClients=${subscriberCount()} rssBytes=${process.memoryUsage().rss} eventLoopDelayMs=${delayMs}`);
+    loopDelay.reset();
+  }, 60 * 1000);
+  timer.unref();
+}
+
+async function main() {
+  await startLiveBus(writeLocal);
+  startProcessLog();
+  app.listen(PORT, () => {
+    console.log(`dnd-app listening on http://localhost:${PORT}`);
+  });
+}
+
+main().catch((err) => {
+  console.error('Server failed to start', {
+    message: err instanceof Error ? err.message : String(err),
+  });
+  process.exit(1);
 });

@@ -4,6 +4,7 @@ const path = require('path');
 const Busboy = require('busboy');
 const sanitizeHtml = require('sanitize-html');
 const db = require('./db');
+const callRooms = require('./call-rooms');
 const { hpState } = require('./npc-data');
 const {
   plainText,
@@ -47,8 +48,7 @@ const HANDOUT_SANITIZE = {
   allowProtocolRelative: false,
 };
 
-// In-memory only. One Node process serves the app.
-const callRooms = new Map();
+// Per-process on purpose. Two Node processes allow about twice as many signals per second.
 const signalWindows = new Map();
 let warnedTurnConfig = false;
 
@@ -695,34 +695,14 @@ function allowSignal(userId) {
   return true;
 }
 
-function roomKey(sessionId) {
-  return String(sessionId);
-}
-
-function getRoom(sessionId) {
-  return callRooms.get(roomKey(sessionId)) || null;
-}
-
 // Drops one peer and tells everyone still listening. publish is optional so a
-// caller that only has the room map can still forget the peer.
-function removeCallPeer(sessionId, userId, publish) {
-  const room = getRoom(sessionId);
-  if (!room) return false;
+// caller that only has the room can still forget the peer.
+async function removeCallPeer(sessionId, userId, publish) {
+  const removed = await callRooms.deletePeer(sessionId, userId);
+  if (!removed) return false;
   const id = Number(userId);
-  if (!room.delete(id)) return false;
-  if (room.size === 0) callRooms.delete(roomKey(sessionId));
   if (typeof publish === 'function') publish(sessionId, { type: 'call-leave', userId: id });
   return true;
-}
-
-function roomFor(sessionId) {
-  const key = roomKey(sessionId);
-  let room = callRooms.get(key);
-  if (!room) {
-    room = new Map();
-    callRooms.set(key, room);
-  }
-  return room;
 }
 
 function optionalBool(body, key) {
@@ -974,26 +954,25 @@ function registerTableRoutes(app, deps) {
     if (message) publish(sessionId, { type: 'chat', message });
   }
 
-  function pruneCallRoom(sessionId) {
-    const room = getRoom(sessionId);
-    if (!room) return;
-    for (const userId of [...room.keys()]) {
-      if (!isMember(sessionId, userId)) removeCallPeer(sessionId, userId, publish);
+  async function pruneCallRoom(sessionId) {
+    const peers = await callRooms.listPeers(sessionId);
+    for (const userId of peers.keys()) {
+      if (!isMember(sessionId, userId)) await removeCallPeer(sessionId, userId, publish);
     }
   }
 
-  function rejectUnlessMember(sessionId, userId, res) {
+  async function rejectUnlessMember(sessionId, userId, res) {
     const session = db.prepare('SELECT id FROM sessions WHERE id = ?').get(sessionId);
     if (!session) {
       res.status(404).json({ error: 'Session not found.' });
       return null;
     }
     if (!isMember(session.id, userId)) {
-      removeCallPeer(session.id, userId, publish);
+      await removeCallPeer(session.id, userId, publish);
       res.status(404).json({ error: 'Session not found.' });
       return null;
     }
-    pruneCallRoom(session.id);
+    await pruneCallRoom(session.id);
     return session;
   }
 
@@ -1037,6 +1016,13 @@ function registerTableRoutes(app, deps) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=86400');
     res.type(mimeFor(filename, storedMime));
+    // nginx-dnd.conf.example has an internal location at this path.
+    // A failed membership check already returned 404 above.
+    if (process.env.MEDIA_ACCEL === '1') {
+      res.setHeader('X-Accel-Redirect', `/internal-uploads/${filename}`);
+      res.end();
+      return;
+    }
     res.sendFile(full, { dotfiles: 'deny' }, (err) => {
       if (!err) return;
       const message = err instanceof Error ? err.message : String(err);
@@ -1936,15 +1922,14 @@ function registerTableRoutes(app, deps) {
     res.json({ ok: true });
   });
 
-  app.post('/api/sessions/:id/call/join', requireAuth, (req, res) => {
-    const session = rejectUnlessMember(req.params.id, req.user.id, res);
+  app.post('/api/sessions/:id/call/join', requireAuth, async (req, res) => {
+    const session = await rejectUnlessMember(req.params.id, req.user.id, res);
     if (!session) return;
     const body = req.body || {};
     const muted = optionalBool(body, 'muted');
     const camera = optionalBool(body, 'camera');
     if (!muted.ok || !camera.ok) return res.status(400).json({ error: 'muted and camera must be true or false.' });
-    const room = roomFor(session.id);
-    const previous = room.get(req.user.id);
+    const previous = await callRooms.getPeer(session.id, req.user.id);
     const peer = {
       userId: req.user.id,
       displayName: req.user.display_name,
@@ -1952,25 +1937,24 @@ function registerTableRoutes(app, deps) {
       camera: camera.present ? camera.value : (previous ? previous.camera : false),
       musicTitle: null,
     };
-    room.set(req.user.id, peer);
+    const peers = await callRooms.putPeer(session.id, peer);
     publish(session.id, { type: 'call-join', peer });
-    res.json({ peers: [...room.values()], iceServers: iceServersFor(req.user.id) });
+    res.json({ peers: [...peers.values()], iceServers: iceServersFor(req.user.id) });
   });
 
-  app.post('/api/sessions/:id/call/leave', requireAuth, (req, res) => {
+  app.post('/api/sessions/:id/call/leave', requireAuth, async (req, res) => {
     const session = db.prepare('SELECT id FROM sessions WHERE id = ?').get(req.params.id);
     if (!session) return res.status(404).json({ error: 'Session not found.' });
     const member = isMember(session.id, req.user.id);
-    const room = getRoom(session.id);
-    const inRoom = !!(room && room.has(req.user.id));
+    const inRoom = await callRooms.hasPeer(session.id, req.user.id);
     if (!member && !inRoom) return res.status(404).json({ error: 'Session not found.' });
-    removeCallPeer(session.id, req.user.id, publish);
-    if (member) pruneCallRoom(session.id);
+    await removeCallPeer(session.id, req.user.id, publish);
+    if (member) await pruneCallRoom(session.id);
     res.json({ ok: true });
   });
 
-  app.post('/api/sessions/:id/call/signal', requireAuth, (req, res) => {
-    const session = rejectUnlessMember(req.params.id, req.user.id, res);
+  app.post('/api/sessions/:id/call/signal', requireAuth, async (req, res) => {
+    const session = await rejectUnlessMember(req.params.id, req.user.id, res);
     if (!session) return;
     if (!allowSignal(req.user.id)) {
       logFailure('Call signal failed', session.id, 'Too many call signals.');
@@ -1987,17 +1971,17 @@ function registerTableRoutes(app, deps) {
       return res.status(400).json({ error: 'Cannot signal yourself.' });
     }
     if (!isMember(session.id, toUserId)) {
-      removeCallPeer(session.id, toUserId, publish);
+      await removeCallPeer(session.id, toUserId, publish);
       logFailure('Call signal failed', session.id, 'Signal target is not a member.');
       return res.status(400).json({ error: 'That player is not in this session.' });
     }
-    const room = getRoom(session.id);
-    if (!isMember(session.id, req.user.id) || !room || !room.has(req.user.id)) {
-      removeCallPeer(session.id, req.user.id, publish);
+    const peers = await callRooms.listPeers(session.id);
+    if (!isMember(session.id, req.user.id) || !peers.has(req.user.id)) {
+      await removeCallPeer(session.id, req.user.id, publish);
       logFailure('Call signal failed', session.id, 'Sender has not joined the call.');
       return res.status(400).json({ error: 'Join the call before sending a signal.' });
     }
-    if (!room.has(toUserId)) {
+    if (!peers.has(toUserId)) {
       logFailure('Call signal failed', session.id, 'Signal target is not in the call.');
       return res.status(400).json({ error: 'That player is not in the call.' });
     }
@@ -2064,11 +2048,10 @@ function registerTableRoutes(app, deps) {
     res.json({ ok: true });
   });
 
-  app.patch('/api/sessions/:id/call/state', requireAuth, (req, res) => {
-    const session = rejectUnlessMember(req.params.id, req.user.id, res);
+  app.patch('/api/sessions/:id/call/state', requireAuth, async (req, res) => {
+    const session = await rejectUnlessMember(req.params.id, req.user.id, res);
     if (!session) return;
-    const room = getRoom(session.id);
-    const peer = room && room.get(req.user.id);
+    const peer = await callRooms.getPeer(session.id, req.user.id);
     if (!peer) return res.status(400).json({ error: 'Join the call first.' });
     const body = req.body || {};
     const muted = optionalBool(body, 'muted');
@@ -2084,6 +2067,7 @@ function registerTableRoutes(app, deps) {
     if (muted.present) peer.muted = muted.value;
     if (camera.present) peer.camera = camera.value;
     if (musicTitle.present) peer.musicTitle = musicTitle.value;
+    await callRooms.putPeer(session.id, peer);
     publish(session.id, { type: 'call-state', peer });
     res.json({ peer });
   });

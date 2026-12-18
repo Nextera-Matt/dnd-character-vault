@@ -1,6 +1,9 @@
-// One Node process serves the app, so open table listeners can live in memory.
+// Open SSE listeners live in this process. publish() writes them here and,
+// when REDIS_URL is set, live-bus.js forwards the same event to other processes.
 // Each entry is an Express response held open as a Server-Sent Events stream,
 // tagged with the signed-in user so events can be addressed to some members only.
+
+const { publishRemote } = require('./live-bus');
 
 const subscribers = new Map();
 
@@ -28,7 +31,7 @@ function reaches(audience, userId) {
   return false;
 }
 
-function publish(sessionId, event, audience) {
+function writeLocal(sessionId, event, audience) {
   const key = String(sessionId);
   const set = subscribers.get(key);
   if (!set || set.size === 0) return;
@@ -46,6 +49,17 @@ function publish(sessionId, event, audience) {
     }
   }
   if (set.size === 0) subscribers.delete(key);
+}
+
+function publish(sessionId, event, audience) {
+  writeLocal(sessionId, event, audience);
+  publishRemote(sessionId, event, audience);
+}
+
+function subscriberCount() {
+  let count = 0;
+  for (const set of subscribers.values()) count += set.size;
+  return count;
 }
 
 // Ends a member's open streams, for when they leave or are removed.
@@ -68,4 +82,4 @@ function disconnect(sessionId, userId) {
   if (set.size === 0) subscribers.delete(key);
 }
 
-module.exports = { subscribe, publish, disconnect };
+module.exports = { subscribe, publish, disconnect, subscriberCount, writeLocal };

@@ -8,8 +8,8 @@ set -euo pipefail
 APP=/opt/dnd-app
 STAGE="$APP/.release"
 PREVIOUS="$APP/.previous"
-FILES="server.js db.js migrations.js table-routes.js npc-routes.js encounter-routes.js npc-data.js session-live.js character-data.js default-template.js scripts/backup.js"
-DEPENDENCIES="dotenv express cookie-session bcryptjs express-rate-limit better-sqlite3 busboy sanitize-html"
+FILES="server.js db.js migrations.js table-routes.js npc-routes.js encounter-routes.js npc-data.js session-live.js live-bus.js call-rooms.js character-data.js default-template.js scripts/backup.js"
+DEPENDENCIES="dotenv express cookie-session bcryptjs express-rate-limit better-sqlite3 busboy sanitize-html redis"
 
 cd "$APP"
 

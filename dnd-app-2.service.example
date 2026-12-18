@@ -1,0 +1,22 @@
+# Optional second process on the same machine. Do not enable this unless
+# REDIS_URL is set in /opt/dnd-app/.env. The default dnd-app.service stays
+# one process. This unit listens on PORT 3001 and shares data.sqlite (WAL)
+# and data/uploads with the first process. Uncomment the matching line in
+# the nginx upstream.
+
+[Unit]
+Description=D&D Character Vault (second process)
+After=network.target
+
+[Service]
+Type=simple
+User=rocky
+WorkingDirectory=/opt/dnd-app
+EnvironmentFile=/opt/dnd-app/.env
+Environment=PORT=3001
+ExecStart=/usr/bin/node /opt/dnd-app/server.js
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { refetchOnReconnect } from "@/lib/sse";
 import type { NpcRecord } from "@/lib/monsters";
 import type { EncounterRecord } from "@/lib/table-types";
 
@@ -22,22 +23,28 @@ export function useTableCombat(sessionId: string | null, isGm: boolean, onError:
   useEffect(() => {
     if (!sessionId) return;
     let cancelled = false;
-    const requests: [Promise<{ encounter: EncounterRecord | null }>, Promise<{ npcs: NpcRecord[] }>] = [
-      api<{ encounter: EncounterRecord | null }>(`/api/sessions/${sessionId}/encounter`),
-      isGm ? api<{ npcs: NpcRecord[] }>(`/api/sessions/${sessionId}/npcs`) : Promise.resolve({ npcs: [] }),
-    ];
-    Promise.all(requests)
-      .then(([running, stored]) => {
-        if (cancelled) return;
-        setEncounter(running.encounter);
-        setNpcs(stored.npcs || []);
-      })
-      .catch((err: unknown) => {
-        console.error("Could not load NPCs and initiative", err);
-        if (!cancelled) onError("Could not load NPCs and initiative.");
-      });
+    function loadSnapshot() {
+      const requests: [Promise<{ encounter: EncounterRecord | null }>, Promise<{ npcs: NpcRecord[] }>] = [
+        api<{ encounter: EncounterRecord | null }>(`/api/sessions/${sessionId}/encounter`),
+        isGm ? api<{ npcs: NpcRecord[] }>(`/api/sessions/${sessionId}/npcs`) : Promise.resolve({ npcs: [] }),
+      ];
+      return Promise.all(requests)
+        .then(([running, stored]) => {
+          if (cancelled) return;
+          setEncounter(running.encounter);
+          setNpcs(stored.npcs || []);
+        })
+        .catch((err: unknown) => {
+          console.error("Could not load NPCs and initiative", err);
+          if (!cancelled) onError("Could not load NPCs and initiative.");
+        });
+    }
+    void loadSnapshot();
 
     const source = new EventSource(`/api/sessions/${sessionId}/events`);
+    refetchOnReconnect(source, () => {
+      void loadSnapshot();
+    });
     source.addEventListener("encounter", (ev) => {
       const message = readEvent(ev);
       if (!message) return;

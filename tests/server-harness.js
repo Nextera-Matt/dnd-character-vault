@@ -8,7 +8,7 @@ const os = require('node:os');
 
 const APP_FILES = [
   'server.js', 'table-routes.js', 'npc-routes.js', 'encounter-routes.js', 'npc-data.js', 'migrations.js',
-  'default-template.js', 'character-data.js', 'session-live.js', 'public',
+  'default-template.js', 'character-data.js', 'session-live.js', 'live-bus.js', 'call-rooms.js', 'public',
 ];
 
 function waitForServer(url, timeoutMs = 5000) {
@@ -49,7 +49,10 @@ async function startServer(port) {
   fs.writeFileSync(path.join(dir, '.env'),
     `PORT=${port}\nSIGNUP_CODE=test-signup-code\nSESSION_SECRET=test-secret-key-for-integration-tests\n`);
 
-  const child = spawn('node', ['server.js'], { cwd: dir, env: { ...process.env }, stdio: 'pipe' });
+  const env = { ...process.env };
+  delete env.REDIS_URL;
+  delete env.MEDIA_ACCEL;
+  const child = spawn('node', ['server.js'], { cwd: dir, env, stdio: 'pipe' });
   child.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`));
   const base = `http://localhost:${port}`;
   await waitForServer(`${base}/api/me`);

@@ -5,6 +5,8 @@ const { migrate } = require('./migrations');
 const db = new Database(process.env.SQLITE_PATH || path.join(__dirname, 'data.sqlite'));
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
+// A second process on this machine waits on the write lock instead of failing the request.
+db.pragma('busy_timeout = 5000');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (

@@ -119,7 +119,7 @@ Everything you need is in this repo. It runs happily on a laptop for a one-off g
            SQLite (data.sqlite)
 ```
 
-One Node process serves everything, so live table updates are held in memory and pushed down an open SSE stream. `data.sqlite` is the whole database.
+With `REDIS_URL` unset, one Node process serves everything. Live table updates and call rooms stay in memory and are pushed down an open SSE stream. `data.sqlite` is the whole database.
 
 ### 📋 Requirements
 
@@ -127,6 +127,7 @@ One Node process serves everything, so live table updates are held in memory and
 ✓ Node.js 22+
 ✓ A signup code and session secret in .env
 ✓ coturn (only if you want calls to relay on a live server)
+✓ Redis (optional — only if you run a second Node process on the same machine)
 ```
 
 ### 🚀 Run it locally
@@ -196,6 +197,12 @@ sudo systemctl enable --now dnd-app
 sudo systemctl status dnd-app
 ```
 
+**One process is the default.** Leave `REDIS_URL` unset. Live updates and call rooms stay in memory, and Express still serves the pages. That is the laptop setup, and it is the right setup for a one-table VPS.
+
+**A second process on the same machine.** Set `REDIS_URL` in `.env` (for example `redis://127.0.0.1:6379`). Both processes need that same URL. The deploy check expects the `redis` package in the server's `node_modules`, so run `npm install` there once before the next deploy even if you leave `REDIS_URL` unset. If it is set and Redis cannot be reached at startup, the process exits instead of quietly serving its own copy of the table. SQLite stays the database — Postgres is not part of this — and both processes open the same `data.sqlite` (WAL, with a 5 second busy timeout) and `data/uploads`. To add the second process, copy `dnd-app-2.service.example` to `/etc/systemd/system/dnd-app-2.service` and uncomment `127.0.0.1:3001` in `nginx-dnd.conf.example`. Do not change `dnd-app.service`; that unit stays one process. coturn is still the ceiling for how many calls can run at once. This does not move voice or video.
+
+**Map and token files.** `GET /api/media/...` still checks that you are in the session (and a GM, for a GM-layer file) before any bytes go out. Set `MEDIA_ACCEL=1` only behind the nginx config in `nginx-dnd.conf.example`, which then sends the file from `data/uploads` through an internal location. Leave it unset on a laptop; Express sends the file itself. Do not publish `data/uploads` as a public directory.
+
 **Before DNS is ready,** reach it through a temporary proxy path on your existing site's nginx config. See `nginx-dnd.conf.example` for the dedicated subdomain, or add a `location /vault/` block to the existing server.
 
 **Once DNS resolves:**
@@ -262,6 +269,8 @@ The server goes first: if it fails and rolls back, the new web build never ships
 ├── encounter-routes.js     # Initiative tracker
 ├── npc-routes.js           # GM-only NPC stat blocks
 ├── session-live.js         # Server-Sent Events push to the table
+├── live-bus.js             # Optional Redis fan-out for those live events
+├── call-rooms.js           # Call membership, in memory or a Redis hash
 ├── db.js, migrations.js    # SQLite schema and additive migrations
 ├── default-template.js     # Blank sheet used for new characters
 ├── character-data.js       # Shared character parsing

@@ -11,6 +11,7 @@ import { DiceTray, type AnnouncedRoll, type DiceHandle } from "@/components/Dice
 import { MotionPage } from "@/components/Motion";
 import { ThemeSwitcher } from "@/components/ThemeProvider";
 import { ApiError, api } from "@/lib/api";
+import { refetchOnReconnect } from "@/lib/sse";
 import { ABILITY_LABEL, choiceSummary, readChoices } from "@/lib/classes";
 import { removeOtherCondition, setExhaustionLevel, toggleCondition } from "@/lib/conditions";
 import { repairLoadedSheet, syncAutomaticTotals } from "@/lib/creation";
@@ -393,6 +394,21 @@ export default function CharacterSheet({ charId }: { charId: string }) {
   useEffect(() => {
     if (!payload) return;
     const source = new EventSource(`/api/sessions/${payload.sessionId}/events`);
+    const sessionId = payload.sessionId;
+    refetchOnReconnect(source, () => {
+      void api<CharacterPayload>(`/api/characters/${charId}`)
+        .then((p) => {
+          if (p.sessionId !== sessionId) return;
+          ownerRef.current = p.isOwner;
+          updatedAtRef.current = p.updatedAt;
+          setPayload(p);
+          showLoadedSheet(p.data);
+          if (!inFlight.current) setSaveLabel(p.isOwner ? "saved" : "");
+        })
+        .catch((err: unknown) => {
+          console.error("Could not refresh the sheet after reconnect", err);
+        });
+    });
     function onCharacter(ev: Event) {
       let message: { character?: SessionCharacter };
       try {
@@ -455,7 +471,7 @@ export default function CharacterSheet({ charId }: { charId: string }) {
       source.removeEventListener("character", onCharacter);
       source.close();
     };
-  }, [payload, charId]);
+  }, [payload?.sessionId, charId]);
 
   function announceRoll(roll: AnnouncedRoll) {
     const current = payloadRef.current;

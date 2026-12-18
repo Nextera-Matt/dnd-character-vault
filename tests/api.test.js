@@ -42,9 +42,12 @@ test.before(async () => {
   const envFile = `PORT=${PORT}\nSIGNUP_CODE=test-signup-code\nSESSION_SECRET=test-secret-key-for-integration-tests\nMAX_CHARACTERS_PER_SESSION=3\nSITE_ADMIN_NAME=SiteAdminUser\n`;
   fs.writeFileSync(path.join(testDir, '.env'), envFile);
 
+  const env = { ...process.env };
+  delete env.REDIS_URL;
+  delete env.MEDIA_ACCEL;
   serverProcess = spawn('node', ['server.js'], {
     cwd: testDir,
-    env: { ...process.env },
+    env,
     stdio: 'pipe',
   });
   serverProcess.stderr.on('data', d => process.stderr.write(`[server] ${d}`));

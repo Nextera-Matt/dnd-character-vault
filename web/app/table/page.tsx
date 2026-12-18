@@ -11,6 +11,7 @@ import { TableLog } from "@/components/table/TableLog";
 import { TokenActions } from "@/components/table/TokenActions";
 import { useTableCombat } from "@/components/table/useTableCombat";
 import { ApiError, api } from "@/lib/api";
+import { refetchOnReconnect } from "@/lib/sse";
 import { sendCombatEdit, type CombatResult } from "@/lib/combat";
 import { deriveCombat } from "@/lib/derive";
 import type { NpcRecord } from "@/lib/monsters";
@@ -242,6 +243,9 @@ function TableInner() {
   useEffect(() => {
     if (!sessionId) return;
     const source = new EventSource(`/api/sessions/${sessionId}/events`);
+    refetchOnReconnect(source, () => {
+      void load().catch((err: unknown) => console.error("Could not refresh the table after reconnect", err));
+    });
     const read = (ev: Event) => {
       try {
         return JSON.parse((ev as MessageEvent).data as string) as Record<string, unknown>;
